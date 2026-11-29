@@ -1,0 +1,52 @@
+[gd_scene format=3 uid="uid://s0ab7tf8qbm3"]
+
+[ext_resource type="Script" uid="uid://d4gqj6ew6snqg" path="res://player/player.gd" id="1_player"]
+[ext_resource type="Script" uid="uid://bji1lv8lwyka6" path="res://player/fp_hands.gd" id="2_hands"]
+[ext_resource type="Script" path="res://spells/spell_caster.gd" id="3_caster"]
+[ext_resource type="Script" path="res://spells/spell.gd" id="4_spell"]
+[ext_resource type="Resource" path="res://spells/fire/fireball.tres" id="5_fireball"]
+[ext_resource type="Resource" path="res://spells/fire/fire_spray.tres" id="6_spray"]
+
+[sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
+radius = 0.35
+height = 1.8
+
+[node name="Player" type="CharacterBody3D" unique_id=1011199423]
+collision_layer = 2
+collision_mask = 9
+script = ExtResource("1_player")
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=1458877703]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0.9, 0)
+shape = SubResource("CapsuleShape3D_body")
+
+[node name="Head" type="Node3D" parent="." unique_id=1274322316]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.62, 0)
+
+[node name="Camera3D" type="Camera3D" parent="Head" unique_id=650877403]
+current = true
+near = 0.02
+
+[node name="Hands" type="Node3D" parent="Head/Camera3D" unique_id=578020539]
+script = ExtResource("2_hands")
+editor_preview = 2
+
+[node name="RightRest" type="Marker3D" parent="Head/Camera3D/Hands" unique_id=1451297809]
+transform = Transform3D(0.9439754, 0.2846887, 0.16692135, -0.23255026, 0.9327081, -0.27563736, -0.23415974, 0.22137728, 0.94665796, 0.23427069, -0.16499996, -0.29)
+gizmo_extents = 0.05
+
+[node name="RightRaised" type="Marker3D" parent="Head/Camera3D/Hands" unique_id=1340484546]
+transform = Transform3D(0.9287535, 0.35216, 0.11575982, -0.026131237, 0.37369412, -0.92718387, -0.3697758, 0.8581003, 0.3562721, 0.1831257, -0.1243186, -0.36)
+gizmo_extents = 0.05
+
+[node name="RightRaisedBoth" type="Marker3D" parent="Head/Camera3D/Hands" unique_id=1301822914]
+transform = Transform3D(0.9450447, 0.23191509, -0.23044755, -0.29817152, 0.3222532, -0.8984691, -0.13410607, 0.9178063, 0.37369412, 0.25841236, -0.1421653, -0.36)
+gizmo_extents = 0.05
+
+[node name="RightFlick" type="Marker3D" parent="Head/Camera3D/Hands"]
+transform = Transform3D(0.9463378, 0.2659793, 0.18357512, -0.15332223, 0.8695336, -0.46947157, -0.28449446, 0.41613254, 0.86365306, 0.19, -0.115, -0.34)
+gizmo_extents = 0.05
+
+[node name="SpellCaster" type="Node" parent="."]
+script = ExtResource("3_caster")
+spells = Array[ExtResource("4_spell")]([ExtResource("5_fireball"), ExtResource("6_spray")])

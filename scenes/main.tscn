@@ -1,0 +1,175 @@
+[gd_scene format=3 uid="uid://sfoyphl8atjv"]
+
+[ext_resource type="PackedScene" path="res://player/player.tscn" id="1_player"]
+[ext_resource type="Shader" uid="uid://cyylleuqr2uf5" path="res://materials/proto_grid.gdshader" id="2_grid"]
+[ext_resource type="PackedScene" path="res://props/crate.tscn" id="3_crate"]
+[ext_resource type="PackedScene" path="res://props/hay_bale.tscn" id="4_hay"]
+[ext_resource type="Script" path="res://ui/hand_hud.gd" id="5_hud"]
+
+[sub_resource type="ProceduralSkyMaterial" id="Sky_mat"]
+sky_top_color = Color(0.32, 0.5, 0.78, 1)
+sky_horizon_color = Color(0.68, 0.74, 0.82, 1)
+ground_bottom_color = Color(0.2, 0.19, 0.18, 1)
+ground_horizon_color = Color(0.68, 0.74, 0.82, 1)
+sun_angle_max = 20.0
+
+[sub_resource type="Sky" id="Sky_main"]
+sky_material = SubResource("Sky_mat")
+
+[sub_resource type="Environment" id="Env_main"]
+background_mode = 2
+sky = SubResource("Sky_main")
+ambient_light_source = 3
+ambient_light_energy = 0.9
+reflected_light_source = 2
+tonemap_mode = 2
+glow_enabled = true
+glow_intensity = 0.4
+fog_enabled = true
+fog_light_color = Color(0.68, 0.74, 0.82, 1)
+fog_density = 0.004
+
+[sub_resource type="ShaderMaterial" id="Mat_floor"]
+render_priority = 0
+shader = ExtResource("2_grid")
+shader_parameter/base_color = Color(0.5, 0.49, 0.46, 1)
+shader_parameter/line_color = Color(0.36, 0.35, 0.33, 1)
+shader_parameter/roughness = 0.9
+
+[sub_resource type="ShaderMaterial" id="Mat_block"]
+render_priority = 0
+shader = ExtResource("2_grid")
+shader_parameter/base_color = Color(0.62, 0.6, 0.56, 1)
+shader_parameter/line_color = Color(0.46, 0.44, 0.41, 1)
+shader_parameter/roughness = 0.85
+
+[sub_resource type="ShaderMaterial" id="Mat_accent"]
+render_priority = 0
+shader = ExtResource("2_grid")
+shader_parameter/base_color = Color(0.72, 0.42, 0.28, 1)
+shader_parameter/line_color = Color(0.55, 0.3, 0.2, 1)
+shader_parameter/roughness = 0.8
+
+[node name="Main" type="Node3D" unique_id=975460175]
+
+[node name="WorldEnvironment" type="WorldEnvironment" parent="." unique_id=2106175826]
+environment = SubResource("Env_main")
+
+[node name="Sun" type="DirectionalLight3D" parent="." unique_id=1894293363]
+transform = Transform3D(0.866025, -0.383022, 0.321394, 0, 0.642788, 0.766044, -0.5, -0.663414, 0.55667, 0, 10, 0)
+light_energy = 1.2
+shadow_enabled = true
+directional_shadow_max_distance = 60.0
+
+[node name="Level" type="Node3D" parent="." unique_id=1747936590]
+
+[node name="Floor" type="CSGBox3D" parent="Level" unique_id=733007849]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, -0.5, 0)
+use_collision = true
+size = Vector3(80, 1, 80)
+material = SubResource("Mat_floor")
+
+[node name="Block" type="CSGBox3D" parent="Level" unique_id=251354249]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -3, 0.5, -7)
+use_collision = true
+size = Vector3(2, 1, 2)
+material = SubResource("Mat_block")
+
+[node name="TallBlock" type="CSGBox3D" parent="Level" unique_id=1006864556]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 4, 1.5, -10)
+use_collision = true
+size = Vector3(3, 3, 3)
+material = SubResource("Mat_block")
+
+[node name="Ramp" type="CSGBox3D" parent="Level" unique_id=427049056]
+transform = Transform3D(1, 0, 0, 0, 0.939693, -0.34202, 0, 0.34202, 0.939693, 9, 0.85, -4)
+use_collision = true
+size = Vector3(3, 0.4, 6)
+material = SubResource("Mat_accent")
+
+[node name="RampTop" type="CSGBox3D" parent="Level" unique_id=1668134987]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 9, 1, -9)
+use_collision = true
+size = Vector3(3, 2, 4)
+material = SubResource("Mat_block")
+
+[node name="Step1" type="CSGBox3D" parent="Level" unique_id=172708479]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0.2, -3)
+use_collision = true
+size = Vector3(3, 0.4, 1.5)
+material = SubResource("Mat_block")
+
+[node name="Step2" type="CSGBox3D" parent="Level" unique_id=1518624874]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0.4, -4.5)
+use_collision = true
+size = Vector3(3, 0.8, 1.5)
+material = SubResource("Mat_block")
+
+[node name="Step3" type="CSGBox3D" parent="Level" unique_id=1819707027]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -8, 0.6, -6)
+use_collision = true
+size = Vector3(3, 1.2, 1.5)
+material = SubResource("Mat_block")
+
+[node name="Pillar1" type="CSGCylinder3D" parent="Level" unique_id=918259588]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 2, -16)
+use_collision = true
+radius = 0.6
+height = 4.0
+sides = 16
+material = SubResource("Mat_accent")
+
+[node name="Pillar2" type="CSGCylinder3D" parent="Level" unique_id=1254420494]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -6, 2, -14)
+use_collision = true
+radius = 0.6
+height = 4.0
+sides = 16
+material = SubResource("Mat_accent")
+
+[node name="Wall" type="CSGBox3D" parent="Level" unique_id=1472683859]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -2, 1.5, -20)
+use_collision = true
+size = Vector3(16, 3, 0.5)
+material = SubResource("Mat_block")
+
+[node name="FlameCollision" type="GPUParticlesCollisionHeightField3D" parent="."]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 7, 0)
+size = Vector3(80, 16, 80)
+resolution = 2
+follow_camera_enabled = false
+cull_mask = 1
+
+[node name="Props" type="Node3D" parent="."]
+
+[node name="Crate1" parent="Props" instance=ExtResource("3_crate")]
+transform = Transform3D(1, 0, -0, 0, 1, 0, 0, 0, 1, -0.6, 0.35, -6)
+
+[node name="Crate2" parent="Props" instance=ExtResource("3_crate")]
+transform = Transform3D(0.990268, 0, -0.139173, 0, 1, 0, 0.139173, 0, 0.990268, 0.15, 0.35, -6)
+
+[node name="Crate3" parent="Props" instance=ExtResource("3_crate")]
+transform = Transform3D(0.994522, 0, 0.104528, 0, 1, 0, -0.104528, 0, 0.994522, -0.22, 1.05, -6)
+
+[node name="Crate4" parent="Props" instance=ExtResource("3_crate")]
+transform = Transform3D(0.866025, 0, -0.5, 0, 1, 0, 0.5, 0, 0.866025, 1.3, 0.35, -7.3)
+
+[node name="Crate5" parent="Props" instance=ExtResource("3_crate")]
+transform = Transform3D(0.965926, 0, -0.258819, 0, 1, 0, 0.258819, 0, 0.965926, -1.9, 0.35, -5.2)
+
+[node name="Crate6" parent="Props" instance=ExtResource("3_crate")]
+transform = Transform3D(0.984808, 0, 0.173648, 0, 1, 0, -0.173648, 0, 0.984808, -2.6, 0.35, -5.4)
+
+[node name="HayBale1" parent="Props" instance=ExtResource("4_hay")]
+transform = Transform3D(1, 0, -0, 0, 1, 0, 0, 0, 1, 2.5, 0.45, -5)
+
+[node name="HayBale2" parent="Props" instance=ExtResource("4_hay")]
+transform = Transform3D(1, 0, -0, 0, 1, 0, 0, 0, 1, 3.4, 0.45, -5.5)
+
+[node name="HayBale3" parent="Props" instance=ExtResource("4_hay")]
+transform = Transform3D(1, 0, -0, 0, 1, 0, 0, 0, 1, 2.95, 1.35, -5.25)
+
+[node name="Player" parent="." unique_id=1600242936 instance=ExtResource("1_player")]
+
+[node name="HandHUD" type="CanvasLayer" parent="."]
+script = ExtResource("5_hud")

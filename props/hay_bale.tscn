@@ -1,0 +1,59 @@
+[gd_scene format=3]
+
+[ext_resource type="Script" path="res://elements/fire/flammable.gd" id="1_flam"]
+
+[sub_resource type="CylinderShape3D" id="CylinderShape3D_hay"]
+height = 0.9
+radius = 0.45
+
+[sub_resource type="FastNoiseLite" id="FastNoiseLite_straw"]
+frequency = 0.08
+fractal_octaves = 2
+
+[sub_resource type="Gradient" id="Gradient_straw"]
+offsets = PackedFloat32Array(0, 0.5, 1)
+colors = PackedColorArray(0.62, 0.5, 0.22, 1, 0.86, 0.74, 0.38, 1, 0.75, 0.62, 0.3, 1)
+
+[sub_resource type="NoiseTexture2D" id="NoiseTexture2D_straw"]
+width = 256
+height = 256
+seamless = true
+color_ramp = SubResource("Gradient_straw")
+noise = SubResource("FastNoiseLite_straw")
+
+[sub_resource type="StandardMaterial3D" id="Mat_straw"]
+albedo_texture = SubResource("NoiseTexture2D_straw")
+roughness = 0.95
+uv1_scale = Vector3(1, 6, 1)
+
+[sub_resource type="CylinderMesh" id="CylinderMesh_hay"]
+material = SubResource("Mat_straw")
+top_radius = 0.45
+bottom_radius = 0.45
+height = 0.9
+
+[node name="HayBale" type="RigidBody3D"]
+collision_layer = 8
+collision_mask = 11
+mass = 15.0
+
+[node name="CollisionShape3D" type="CollisionShape3D" parent="."]
+shape = SubResource("CylinderShape3D_hay")
+
+[node name="Mesh" type="MeshInstance3D" parent="."]
+layers = 8
+mesh = SubResource("CylinderMesh_hay")
+
+[node name="FlameCollider" type="GPUParticlesCollisionBox3D" parent="."]
+size = Vector3(0.9, 0.92, 0.9)
+
+[node name="Flammable" type="Node3D" parent="."]
+script = ExtResource("1_flam")
+ignite_temp_k = 520.0
+heat_capacity = 70.0
+absorb_area = 0.6
+burn_time = 8.0
+burn_power_w = 200000.0
+flame_extents = Vector3(0.42, 0.42, 0.42)
+flame_size = 1.15
+char_color = Color(0.11, 0.09, 0.06, 1)
