@@ -301,18 +301,20 @@ func _process(delta: float) -> void:
 	_update_hand_key(captured)
 	if armed >= 0 and (not is_alive() or Time.get_ticks_msec() >= _armed_until):
 		_set_armed(-1)
+	# Hands holding a ledge can't cast (switching spells still works).
+	var free_hands: bool = captured and not (_player.has_method(&"hands_busy") and _player.call(&"hands_busy"))
 	for side: float in [1.0, -1.0]:
 		var action := "cast_right" if side > 0.0 else "cast_left"
 		var cast: SpellCast = _casts[side]
 		if cast == null:
-			if captured and Input.is_action_just_pressed(action):
+			if free_hands and Input.is_action_just_pressed(action):
 				# An armed spell goes into the hand that clicks.
 				if armed >= 0:
 					select_spell(armed, side)
 					_set_armed(-1)
 				if _can_cast(side):
 					_start_cast(side)
-		elif not captured:
+		elif not free_hands:
 			_end_cast(side)
 		elif not Input.is_action_pressed(action) and not _must_throw[side]:
 			_end_cast(side)

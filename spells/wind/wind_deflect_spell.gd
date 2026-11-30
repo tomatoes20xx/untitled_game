@@ -6,6 +6,10 @@ extends Spell
 ## everything it holds - straight back at whoever threw it if you are
 ## roughly facing them, otherwise where you aim - faster than it came.
 ## A thrown-back fireball is yours: it burns and blasts its old team.
+## What it does to each incoming spell is that spell's on_deflect: only
+## CATCH ones are caught, PASS ones fly straight through, BACKFIRE ones blow
+## up in it - a stream of fire is spun into a fire whirl around your hand
+## that bursts in your face.
 
 @export_group("Catch")
 ## Projectiles closer than this to your eyes (m) are caught ...
@@ -35,6 +39,13 @@ extends Spell
 @export var return_range := 60.0
 ## Seconds between throws when it holds several.
 @export var throw_gap := 0.1
+
+@export_group("Fire whirl")
+## Seconds the whirlwind is blown apart (catches nothing) after fire
+## burst in it.
+@export var broken_time := 1.2
+## Seconds for fire spinning in the whirl to burn out once nothing feeds it.
+@export var fire_burnout := 0.5
 
 
 func create_cast() -> SpellCast:

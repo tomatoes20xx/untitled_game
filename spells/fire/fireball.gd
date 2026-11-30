@@ -156,6 +156,18 @@ func _explode(pos: Vector3, normal: Vector3) -> void:
 	_finish()
 
 
+func attack_spell() -> Spell:
+	return spell
+
+
+func detonate() -> void:
+	if _done:
+		return
+	_done = true
+	var v := linear_velocity
+	_explode.call_deferred(global_position, -v.normalized() if v.length() > 0.1 else Vector3.UP)
+
+
 func _on_claimed() -> void:
 	if _core:
 		_core.layers = caster.vfx_layer()

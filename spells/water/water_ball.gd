@@ -8,9 +8,10 @@ extends Projectile
 ## (cools down, wet surfaces resist fire, fires go out in a burst of steam).
 ## A fireball it meets is quenched.
 ## Hitting a living thing (Health) hurts it by the ball's momentum and
-## knocks it back (an enemy's cast is interrupted).
-## Wind hardly moves it (it is heavy), but a whirlwind can catch it and
-## throw it back (Projectile).
+## knocks it back - off its feet if the spell knocks_down (an enemy's cast
+## is interrupted). A water shield takes it in: the water joins the sheet.
+## Wind hardly moves it, and it is too heavy for a whirlwind to hold: it
+## punches straight through a Deflect (on_deflect PASS).
 
 ## HP of damage per N*s of momentum a hit carries (a full-speed ball ~14).
 const IMPACT_DAMAGE_PER_NS := 0.2
@@ -99,6 +100,18 @@ func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 		state.get_contact_collider_object(0))
 
 
+func attack_spell() -> Spell:
+	return spell
+
+
+func detonate() -> void:
+	if _done:
+		return
+	_done = true
+	var v := linear_velocity
+	_splash.call_deferred(global_position, -v.normalized() if v.length() > 0.1 else Vector3.UP, null)
+
+
 func _on_claimed() -> void:
 	if _trail:
 		_trail.layers = caster.vfx_layer()
@@ -122,7 +135,7 @@ func _splash(pos: Vector3, normal: Vector3, hit: Object) -> void:
 		var momentum := _vel * kg
 		hp.damage(momentum.length() * IMPACT_DAMAGE_PER_NS, &"impact", pos)
 		if hit.has_method(&"knockback"):
-			hit.knockback(momentum, heat_tag)
+			hit.knockback(momentum, heat_tag, spell.knocks_down)
 	if hit is StaticBody3D and (hit as Node).is_in_group(&"water_shield"):
 		var shield: WaterShield = (hit as Node).get_meta(&"shield")
 		shield.impact(pos, 1.0)          # the water joins the sheet

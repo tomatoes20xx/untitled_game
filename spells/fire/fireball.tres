@@ -1,12 +1,12 @@
-[gd_resource type="Resource" script_class="FireballSpell" format=3]
+[gd_resource type="Resource" script_class="FireballSpell" format=3 uid="uid://gpgqy4j3rxuf"]
 
-[ext_resource type="Script" path="res://spells/fire/fireball_spell.gd" id="1_spell"]
+[ext_resource type="Script" uid="uid://dxr32bhdqtrbl" path="res://spells/fire/fireball_spell.gd" id="1_spell"]
 
 [resource]
 script = ExtResource("1_spell")
 id = &"fireball"
 display_name = "Fireball"
 description = "Flick to throw a ball of fire that bursts on impact."
-element = &"fire"
 hand_style = 1
 icon_color = Color(1, 0.55, 0.12, 1)
+on_deflect = 0

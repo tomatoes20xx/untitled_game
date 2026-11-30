@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="FireSpraySpell" format=3 uid="uid://dw2joj8xp6iwm"]
+
+[ext_resource type="Script" uid="uid://tikt44htw6pe" path="res://spells/fire/fire_spray_spell.gd" id="1_spell"]
+
+[resource]
+script = ExtResource("1_spell")
+power_w = 900000.0
+backfire_after_j = 280000.0
+id = &"enemy_fire_spray"
+display_name = "Fire Spray"
+description = "An enemy's fire spray (hotter than the player's, so it hurts from its short range): only a water shield stops it. A whirlwind turns it into a fire whirl that bursts in your hand."
+icon_color = Color(1, 0.32, 0.08, 1)
+on_deflect = 2

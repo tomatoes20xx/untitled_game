@@ -10,7 +10,10 @@ extends SpellCast
 ## (slides along surfaces), heats what it touches directly, nudges physics
 ## props with its momentum, and scorches hard surfaces. A water shield in
 ## its way quenches it to steam (and its heat stops there), as does passing
-## close by one (the water cools the gas, like water-mist fire suppression).
+## close by one (the water cools the gas, like water-mist fire suppression) -
+## if the spell's shield_blocks. A hostile whirlwind (Deflect) it reaches
+## pulls it in (on_deflect BACKFIRE): the gas feeds a fire whirl round that
+## caster's hand, which bursts once it has taken backfire_after_j.
 
 const PARCEL_MASS := 0.004        # kg of hot gas per parcel
 const CONTACT_HEAT := 1.6         # direct-contact heating vs. its radiated share
@@ -86,6 +89,11 @@ func _physics_process(delta: float) -> void:
 	var friends := caster.friendly_rids()
 	var tag := caster.heat_tag()
 	var per_parcel_w := s.power_w / maxf(s.parcel_rate * (s.life_min + s.life_max) * 0.5, 1.0)
+	var per_parcel_j := s.power_w / s.parcel_rate
+	var mask := RAY_MASK if s.shield_blocks else RAY_MASK & ~16
+	var whirls: Array[WindDeflectCast] = []
+	if s.on_deflect == Spell.Deflect.BACKFIRE:
+		whirls = _hostile_whirls(tag)
 	var i := 0
 	while i < _p.size():
 		var age := _age[i] + delta
@@ -99,17 +107,27 @@ func _physics_process(delta: float) -> void:
 		v -= v * minf(v.length() * delta / s.drag_length, 1.0)
 		var from := _p[i] + follow * exp(-age / s.follow_time)
 		var to := from + v * delta
-		var q := PhysicsRayQueryParameters3D.create(from, to, RAY_MASK)
+		var heat_frac := (t - ElementWorld.AMBIENT_K) / (s.flame_temp_k - ElementWorld.AMBIENT_K)
+		# Pulled into a hostile whirlwind: it feeds the fire whirl there.
+		var whirl := _whirl_reaching(whirls, to)
+		if whirl:
+			whirl.feed_fire(per_parcel_j * heat_frac, tag)
+			if whirl.fire_energy() >= s.backfire_after_j:
+				whirl.flare(s.backfire_blast_j, s.backfire_push, tag)
+			_remove(i)
+			continue
+		var q := PhysicsRayQueryParameters3D.create(from, to, mask)
 		q.exclude = friends
 		var hit := space.intersect_ray(q)
-		var heat_frac := (t - ElementWorld.AMBIENT_K) / (s.flame_temp_k - ElementWorld.AMBIENT_K)
 		if hit and (hit.collider as Node).is_in_group(&"water_shield"):
 			# Quenched by the water: its heat goes into the sheet as steam.
 			var shield: WaterShield = (hit.collider as Node).get_meta(&"shield")
 			shield.absorb_fire(hit.position, per_parcel_w * heat_frac * 0.5, 0.6)
 			_remove(i)
 			continue
-		var near := ElementWorld.water_shield_near(to, SHIELD_COOLING_REACH) as WaterShield
+		var near: WaterShield = null
+		if s.shield_blocks:
+			near = ElementWorld.water_shield_near(to, SHIELD_COOLING_REACH) as WaterShield
 		if near and not near.is_friendly_to(caster):
 			near.absorb_fire(to, per_parcel_w * heat_frac * 0.5, 0.6)
 			_remove(i)
@@ -152,6 +170,23 @@ func _spawn(s: FireSpraySpell) -> void:
 	_age.append(0.0)
 	_temp.append(s.flame_temp_k * randf_range(0.93, 1.07))
 	_life.append(randf_range(s.life_min, s.life_max))
+
+
+## Whirlwinds (Deflect casts) of anyone but the caster.
+func _hostile_whirls(tag: int) -> Array[WindDeflectCast]:
+	var out: Array[WindDeflectCast] = []
+	for node in get_tree().get_nodes_in_group(&"whirlwind"):
+		var w := node as WindDeflectCast
+		if w and is_instance_valid(w.caster) and w.caster.heat_tag() != tag:
+			out.append(w)
+	return out
+
+
+func _whirl_reaching(whirls: Array[WindDeflectCast], pos: Vector3) -> WindDeflectCast:
+	for w: WindDeflectCast in whirls:
+		if is_instance_valid(w) and w.reaches(pos):
+			return w
+	return null
 
 
 func _remove(i: int) -> void:

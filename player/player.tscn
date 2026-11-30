@@ -37,6 +37,11 @@ near = 0.02
 [node name="Hands" type="Node3D" parent="Head/Camera3D" unique_id=578020539]
 script = ExtResource("2_hands")
 editor_preview = 2
+first_flick_delay = null
+grip_spread = null
+grip_lift = null
+grip_back = null
+grip_shoulder = null
 
 [node name="RightRest" type="Marker3D" parent="Head/Camera3D/Hands" unique_id=1451297809]
 transform = Transform3D(0.9439754, 0.2846887, 0.16692135, -0.23255026, 0.9327081, -0.27563736, -0.23415974, 0.22137728, 0.94665796, 0.23427069, -0.16499996, -0.29)

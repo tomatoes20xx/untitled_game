@@ -75,6 +75,19 @@ enum CastStyle { PALM, FLICK }
 @export var sway_amount := 0.00035
 @export var bob_amount := 0.012
 
+@export_group("Ledge grip")
+## Hands apart along the edge, from the middle (m).
+@export var grip_spread := 0.24
+## Wrist above the ledge top and back from the edge toward the player (m).
+@export var grip_lift := 0.03
+@export var grip_back := 0.03
+## Where the arms come from while holding a ledge: the shoulders, from the
+## eye, in the body's frame facing the wall (out to the side, up, back; m;
+## mirrored for the left). The forearms aim here and an upper-arm sleeve runs
+## on to it, ending in a rounded shoulder, so the arms never show an open end.
+## They stay put when the head turns, like a body's.
+@export var grip_shoulder := Vector3(0.2, -0.32, 0.08)
+
 @export_group("Look")
 @export var ink_thickness := 0.0011
 @export var cuff_glow := Color(0.85, 0.93, 1.0)
@@ -104,6 +117,9 @@ const FLICK_GATHER := {"thumb": [22, 34, 28, 30], "index": [40, 52, 30, 5], "mid
 	"ring": [48, 58, 32, -4], "pinky": [52, 60, 32, -8]}
 const FLICK_RELEASE := {"thumb": [-8, -8, -4, -18], "index": [-16, -6, -2, -12], "middle": [-14, -6, -2, -2],
 	"ring": [-12, -6, -2, 7], "pinky": [-10, -4, -2, 16]}
+# Holding a ledge: palm flat on the top, fingers pressing into it.
+const GRIP := {"thumb": [8, 22, 18, 14], "index": [14, 20, 12, -4], "middle": [16, 22, 12, 0],
+	"ring": [18, 22, 12, 4], "pinky": [20, 24, 12, 9]}
 # Two-finger flick: ring and pinky stay tucked while index + middle snap.
 const FLICK_TUCK := {"ring": [58, 72, 40, -2], "pinky": [62, 74, 40, -6]}
 # Timeline (fractions of flick_period): gather until GATHER_END, each finger
@@ -115,6 +131,12 @@ const FLICK_FIRE_AT := 0.44                              # when `flicked` is emi
 
 # Length of each finger's last bone (fingertip = its origin + Y * length), m.
 const TIP_LEN := {"thumb": 0.030, "index": 0.026, "middle": 0.027, "ring": 0.027, "pinky": 0.024}
+# Upper-arm sleeve (shown while holding a ledge): starts this far up the
+# forearm (hand units; the sleeve ends at 0.2), just over the sleeve there
+# (radii x / y, hand units), widening to ARM_R1 at the shoulder.
+const ARM_START := 0.19
+const ARM_R0 := Vector2(0.054, 0.0435)
+const ARM_R1 := Vector2(0.066, 0.056)
 ## Render layer of the hands (bit value): layer 3 "first person", kept out of
 ## the flame-collision height map and scorch decals.
 const FP_LAYER := 4
@@ -124,6 +146,12 @@ const MIRROR_X := Transform3D(Basis(Vector3(-1, 0, 0), Vector3(0, 1, 0), Vector3
 var player: CharacterBody3D
 ## Set by a SpellCaster: then casting comes from set_casting(), not the input.
 var external_input := false
+## The ledge both hands hold (world; origin on the edge, +X along it, +Y up,
+## +Z out of the wall), or null. Set by the player every frame.
+var ledge_grip: Variant = null
+## 0..1 how far the player is knocked down (set by the player every frame):
+## both hands drop out and down, bracing.
+var knocked := 0.0
 
 var _hands := {}        # side (1 right / -1 left) -> Node3D pivot (moved/rotated as a whole)
 var _skel := {}         # side -> Skeleton3D
@@ -149,19 +177,28 @@ var _sway := Vector2.ZERO
 var _sway_target := Vector2.ZERO
 var _kick := 0.0
 var _kick_vel := 0.0
+var _lag := Vector3.ZERO      # both hands trailing a dash (camera space)
+var _lag_vel := Vector3.ZERO
 var _push := {1.0: 0.0, -1.0: 0.0}       # per-hand forward shove (throwing off the palm)
 var _push_vel := {1.0: 0.0, -1.0: 0.0}
+var _arm := {}          # side -> MeshInstance3D upper-arm sleeve (ledge grip only)
+var _cap := {}          # side -> MeshInstance3D rounded shoulder closing it
+var _shoulders := {1.0: Vector3(0.2, -0.4, 0.1), -1.0: Vector3(-0.2, -0.4, 0.1)}
+var _ledge := 0.0                         # blend into the ledge grip
+var _grip_frame := Transform3D.IDENTITY   # last ledge held (kept while letting go)
 
 
 func _ready() -> void:
 	# In the editor the hands are built without an owner, so they show in the
 	# viewport but are never saved into the scene.
 	for n in get_children():
-		if n.owner == null and (n.name == "RightHand" or n.name == "LeftHand"):
+		if n.owner == null and n.name in [&"RightHand", &"LeftHand", &"RightUpperArm", &"LeftUpperArm",
+				&"RightShoulder", &"LeftShoulder"]:
 			n.free()
 	var model := hands_scene.instantiate()
 	for side in [1.0, -1.0]:
 		_setup_hand(model, side)
+		_setup_arm(side)
 	model.free()
 	_place_hand(1.0, 0.0, 0.0, 0.0)
 	_place_hand(-1.0, 0.0, 0.0, 0.0)
@@ -230,12 +267,23 @@ func add_look_delta(rel: Vector2) -> void:
 	_sway_target = _sway_target.limit_length(0.03)
 
 
-func on_jump() -> void:
-	_kick_vel += 0.35
+func on_jump(strength := 1.0) -> void:
+	_kick_vel += 0.35 * strength
 
 
 func on_land(fall_speed: float) -> void:
 	_kick_vel -= clampf(fall_speed, 0.0, 12.0) * 0.09
+
+
+## A dash (world direction): both hands trail behind the burst, then catch up.
+func on_dash(dir: Vector3) -> void:
+	_lag_vel -= (global_transform.basis.inverse() * dir) * 0.9
+
+
+## Knocked off the feet: both hands fly up, then drop out to brace.
+func on_knockdown() -> void:
+	_kick_vel += 0.9
+	_lag_vel += Vector3(0.0, 0.5, 0.4)
 
 
 ## One hand shoves forward and springs back (throwing something off the palm).
@@ -266,6 +314,8 @@ func _process(delta: float) -> void:
 
 	_kick_vel += (-_kick * 140.0 - _kick_vel * 14.0) * delta
 	_kick += _kick_vel * delta
+	_lag_vel += (-_lag * 120.0 - _lag_vel * 13.0) * delta
+	_lag += _lag_vel * delta
 
 	var breathe := sin(_t * 1.7) * 0.0035
 
@@ -277,6 +327,11 @@ func _process(delta: float) -> void:
 		_update_cast_blends(side, casting and style == CastStyle.PALM, casting and style == CastStyle.FLICK, delta)
 	# Both hands in the palm stance: use the RaisedBoth placement so they stay apart.
 	var both: float = minf(_palm[1.0], _palm[-1.0])
+	# Holding a ledge: snap onto it, ease back when letting go.
+	var holding := ledge_grip != null
+	if holding:
+		_grip_frame = ledge_grip
+	_ledge = lerpf(_ledge, 1.0 if holding else 0.0, 1.0 - exp(-(22.0 if holding else 10.0) * delta))
 
 	for side: float in _hands:
 		var cp: float = _palm[side]
@@ -285,7 +340,7 @@ func _process(delta: float) -> void:
 		var phase := _bob_phase + (0.0 if side > 0.0 else PI)
 		var bob := Vector3(cos(phase) * bob_amount * 0.6, -absf(sin(phase)) * bob_amount, 0.0) * _move_blend
 		var pos_off := bob * (1.0 - c * 0.6)
-		pos_off += Vector3(-_sway.x, breathe + _kick * 0.08 + _air_blend * 0.015 + _sway.y, 0.0)
+		pos_off += Vector3(-_sway.x, breathe + _kick * 0.08 + _air_blend * 0.015 + _sway.y, 0.0) + _lag
 		var rot_off := Vector3(_kick * 25.0 + sin(_t * 1.7 + 0.6) * 0.8 - _sway.y * 300.0, 0.0, _sway.x * 400.0)
 
 		var fl := _flick_eval(side, _flick_t[side])
@@ -296,10 +351,18 @@ func _process(delta: float) -> void:
 		_push[side] += _push_vel[side] * delta
 		pos_off += Vector3(0.0, 0.01, -0.22) * _push[side]
 		rot_off.x -= 25.0 * _push[side]
+		pos_off += Vector3(0.07 * side, -0.06, 0.03) * knocked
+		rot_off += Vector3(-35.0, 0.0, -25.0 * side) * knocked
 		_place_hand(side, cp, cf, both, pos_off, rot_off)
 
 		var wrist := lerpf(wrist_droop_deg + sin(_t * 1.1 + side) * 1.5 + _air_blend * 6.0, raised_wrist_deg, cp)
 		wrist = lerpf(wrist, flick_wrist_deg + float(fl["wrist"]), cf)
+		if _ledge > 0.001:
+			var g := _grip(side)
+			var pivot: Node3D = _hands[side]
+			pivot.transform = pivot.transform.interpolate_with(g[0], _ledge)
+			wrist = lerpf(wrist, g[1], _ledge)
+		_place_arm(side)
 		_apply_fingers(side, delta, cp, cf, fl["fingers"], wrist)
 
 
@@ -407,6 +470,141 @@ static func _ease_out(t: float) -> float:
 	return 1.0 - pow(1.0 - t, 3.0)
 
 
+## A hand holding the ledge (_grip_frame): [placement in this node's space,
+## wrist bend in degrees]. The palm lies flat on the top just behind the edge,
+## fingers pointing away from the player (turned a little toward the
+## shoulder); the forearm points straight at the shoulder and the wrist bends
+## so the palm stays flat (hanging: forearm down, hauling up: forearm up,
+## pushing).
+func _grip(side: float) -> Array:
+	var f := _grip_frame
+	var wrist_w := f * Vector3(side * grip_spread, grip_lift, grip_back)
+	var cam := global_transform
+	var shoulder_w := cam.origin + f.basis * Vector3(grip_shoulder.x * side, grip_shoulder.y, grip_shoulder.z)
+	_shoulders[side] = _out_of_view(cam.affine_inverse() * shoulder_w)
+	shoulder_w = cam * _shoulders[side]
+	var d := f.basis.inverse() * (shoulder_w - wrist_w)
+	var turn := clampf(atan2(d.x, maxf(d.z, 0.01)), -0.6, 0.6)
+	var a := clampf(atan2(-d.y, Vector2(d.x, d.z).length()), deg_to_rad(-85.0), deg_to_rad(85.0))
+	var b := f.basis * Basis(Vector3.UP, turn) * Basis(Vector3.RIGHT, a)
+	var world := Transform3D(b.scaled(Vector3.ONE * hand_scale), wrist_w)
+	return [cam.affine_inverse() * world, -rad_to_deg(a)]
+
+
+## A shoulder point (camera space) moved just out of the view if it is in it:
+## there's no body, so a visible shoulder would end the arm in mid-air. It
+## keeps its distance and slides past the nearest screen edge (down when it
+## is near the middle), so the arm runs off-screen instead.
+func _out_of_view(s: Vector3) -> Vector3:
+	var depth := -s.z
+	var camera := get_parent() as Camera3D
+	if depth < 0.05 or camera == null:
+		return s
+	var tv := tan(deg_to_rad(camera.fov) * 0.5)
+	var vp := get_viewport().get_visible_rect().size
+	var th := tv * vp.x / maxf(vp.y, 1.0)
+	# Out of view = the whole rounded end past an edge.
+	var r := ARM_R1.x * hand_scale + 0.03
+	var need := Vector2(depth * th + r, depth * tv + r)
+	var q := Vector2(s.x / need.x, s.y / need.y)
+	var m := maxf(absf(q.x), absf(q.y))
+	if m >= 1.0:
+		return s
+	q += Vector2(0.0, -0.6) * (1.0 - m)
+	q /= maxf(absf(q.x), absf(q.y))
+	return Vector3(q.x * need.x, q.y * need.y, s.z)
+
+
+## Runs the upper-arm sleeve from the end of the forearm sleeve to the
+## shoulder (set by _grip, this node's space) while the hand holds a ledge,
+## closed off by a rounded shoulder. The forearm alone is a short open tube:
+## aimed back at the camera you'd look into it.
+func _place_arm(side: float) -> void:
+	var arm: MeshInstance3D = _arm[side]
+	var cap: MeshInstance3D = _cap[side]
+	arm.visible = _ledge > 0.001
+	cap.visible = arm.visible
+	if not arm.visible:
+		return
+	var pivot := (_hands[side] as Node3D).transform
+	var start := pivot * Vector3(0.0, 0.0, ARM_START)
+	var shoulder: Vector3 = _shoulders[side]
+	var d := shoulder - start
+	var length := d.length()
+	var z := d / maxf(length, 0.001)
+	var x := pivot.basis.x.normalized()
+	# The forearm already reaches the shoulder: just round off its end.
+	if length < 0.01 or d.dot(pivot.basis.z) <= 0.0:
+		arm.visible = false
+		z = pivot.basis.z.normalized()
+		shoulder = pivot * Vector3(0.0, 0.0, 0.2)
+	x = (x - z * x.dot(z)).normalized()
+	var y := z.cross(x)
+	if arm.visible:
+		arm.transform = Transform3D(Basis(x, y, z * length), start)
+	var r := (ARM_R1 if arm.visible else Vector2(0.053, 0.0426)) * hand_scale
+	cap.transform = Transform3D(Basis(x * r.x, y * r.y, z * r.x), shoulder)
+
+
+func _setup_arm(side: float) -> void:
+	var arm := MeshInstance3D.new()
+	arm.name = ("Right" if side > 0.0 else "Left") + "UpperArm"
+	arm.mesh = _arm_mesh()
+	# Flat ink, like the forearm sleeves: their outer shell faces inward, so
+	# what shows of them is the outline pass (toon_outline.gdshader ink_color).
+	var ink := StandardMaterial3D.new()
+	ink.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ink.albedo_color = Color(0.13, 0.10, 0.13)
+	arm.material_override = ink
+	arm.layers = FP_LAYER
+	arm.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	arm.visible = false
+	add_child(arm)
+	_arm[side] = arm
+	# Rounded shoulder closing the sleeve (unit sphere, scaled when placed).
+	var cap := MeshInstance3D.new()
+	cap.name = ("Right" if side > 0.0 else "Left") + "Shoulder"
+	var ball := SphereMesh.new()
+	ball.radius = 1.0
+	ball.height = 2.0
+	ball.radial_segments = 24
+	ball.rings = 12
+	cap.mesh = ball
+	cap.material_override = ink
+	cap.layers = FP_LAYER
+	cap.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	cap.visible = false
+	add_child(cap)
+	_cap[side] = cap
+
+
+## Open elliptical tube along +Z from 0 to 1 (stretched to length when
+## placed), radii ARM_R0 -> ARM_R1 in metres at hand_scale.
+func _arm_mesh() -> ArrayMesh:
+	var st := SurfaceTool.new()
+	st.begin(Mesh.PRIMITIVE_TRIANGLES)
+	var r0 := ARM_R0 * hand_scale
+	var r1 := ARM_R1 * hand_scale
+	var segs := 24
+	for i in segs:
+		var a0 := TAU * i / segs
+		var a1 := TAU * (i + 1) / segs
+		var c0 := Vector2(cos(a0), sin(a0))
+		var c1 := Vector2(cos(a1), sin(a1))
+		var n0 := Vector3(c0.x / r0.x, c0.y / r0.y, 0.0).normalized()
+		var n1 := Vector3(c1.x / r0.x, c1.y / r0.y, 0.0).normalized()
+		var a := Vector3(c0.x * r0.x, c0.y * r0.y, 0.0)
+		var b := Vector3(c1.x * r0.x, c1.y * r0.y, 0.0)
+		var c := Vector3(c1.x * r1.x, c1.y * r1.y, 1.0)
+		var e := Vector3(c0.x * r1.x, c0.y * r1.y, 1.0)
+		# Godot's front faces wind clockwise seen from outside.
+		for v in [[a, n0], [c, n1], [b, n1], [a, n0], [e, n0], [c, n1]]:
+			st.set_normal(v[1])
+			st.set_uv(Vector2.ZERO)
+			st.add_vertex(v[0])
+	return st.commit()
+
+
 ## Puts a hand at its marker placement: rest blended toward the cast stance by
 ## palm + flick, the stance itself picked by their ratio; the palm stance
 ## blends toward "both raised" by `both`. Plus motion offsets (camera-space
@@ -499,9 +697,11 @@ func _apply_fingers(side: float, delta: float, palm: float, flick: float, flick_
 		for j in 3:
 			var goal := lerpf(float(tgt[0][j]), float(open_tgt[0][j]), palm) + idle
 			goal = lerpf(goal, float(fl[j]), flick)
+			goal = lerpf(goal, float(GRIP[finger][j]), _ledge)
 			cur[j] = lerpf(cur[j], goal, k)
 		var splay := lerpf(float(tgt[1]), float(open_tgt[1]) * 1.4, palm)
-		cur[3] = lerpf(cur[3], lerpf(splay, float(fl[3]), flick), k)
+		splay = lerpf(lerpf(splay, float(fl[3]), flick), float(GRIP[finger][3]), _ledge)
+		cur[3] = lerpf(cur[3], splay, k)
 		var idx: Array = bones[finger]
 		for j in 3:
 			var b: int = idx[j]

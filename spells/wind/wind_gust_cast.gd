@@ -5,9 +5,11 @@ extends SpellCast
 ##
 ## Gameplay: every physics tick the jet is registered with ElementWorld
 ## (Wind.jet), which pushes the bodies in it - so the push is the same
-## physics for crates, enemies and projectiles. A new jet blows outward with
-## the speed of its air (its `front`), so the push arrives together with
-## the wisps, not instantly across the room.
+## physics for crates, enemies, the player and projectiles. A new jet blows
+## outward with the speed of its air (its `front`), so the push arrives
+## together with the wisps, not instantly across the room. Walls and props
+## shelter what is behind them; a water shield doesn't (shield_blocks
+## false): the air blows through the sheet, which ripples and sprays.
 ## Visible: wisps on wind_particles.gdshader following the same jet law.
 
 var _wisps: GPUParticles3D
@@ -60,8 +62,15 @@ func _physics_process(delta: float) -> void:
 	# The front of a new jet travels with the air (and the wisps) it carries.
 	var u := s.speed * minf(1.0, s.core_length / maxf(_front, 0.1))
 	_front = minf(_front + u * delta, s.reach)
-	ElementWorld.add_air_jet(Wind.jet(_nozzle, _aim_dir, s.speed * _power, s.core_length, s.spread_deg,
-		s.reach, _front, s.nozzle_radius, caster.friendly_rids(), caster.heat_tag()))
+	var j := Wind.jet(_nozzle, _aim_dir, s.speed * _power, s.core_length, s.spread_deg, s.reach, _front,
+		s.nozzle_radius, caster.friendly_rids(), caster.heat_tag(), s.knocks_down, s.shield_blocks)
+	ElementWorld.add_air_jet(j)
+	# Blowing through a water shield: the sheet ripples and sprays downwind.
+	if not s.shield_blocks:
+		var cross := ElementWorld.shield_crossing(_nozzle, _nozzle + _aim_dir * minf(_front, s.reach))
+		var shield := cross.get("node") as WaterShield
+		if shield:
+			shield.wind_through(cross.pos, _aim_dir, Wind.jet_velocity(j, cross.pos).length())
 
 
 func is_finished() -> bool:

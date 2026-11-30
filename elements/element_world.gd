@@ -21,9 +21,12 @@ extends Node
 ## Wind.jet()). At the start of the next tick every body inside a jet is
 ## pushed by the drag of the air (Wind.force: the sum of the jets at its
 ## centre, on its frontal area from its collision shapes): RigidBodies get a
-## force, other bodies get apply_wind(force) if they have it (Enemy: it
-## stands its ground until the force beats its grip). air_velocity_at()
-## tells anything else how the air moves.
+## force, other bodies get apply_wind(force, knocks_down) if they have it
+## (Enemy, player: they stand their ground until the force beats their
+## grip). A jet doesn't reach a body behind a wall or a prop (a straight line
+## from the nozzle to the body's centre), nor behind a water shield if the
+## jet's shield_blocks. air_velocity_at() tells anything else how the air
+## moves.
 ##
 ## Heat receivers are nodes in group "heat_receiver" with
 ##   absorb_heat(energy_j: float, from_pos: Vector3)
@@ -68,6 +71,8 @@ var _jets: Array[Dictionary] = []
 var _next_jets: Array[Dictionary] = []
 ## Bodies wind can push: player, enemies, props, spells (projectiles).
 const WIND_MASK := 2 | 4 | 8 | 16
+## What stops wind: the level and props.
+const WIND_BLOCK_MASK := 1 | 8
 
 
 func _ready() -> void:
@@ -179,15 +184,26 @@ func water_shield_near(pos: Vector3, margin: float) -> Node:
 
 ## True if the straight path a -> b crosses a water curtain.
 func heat_blocked(a: Vector3, b: Vector3) -> bool:
+	return not shield_crossing(a, b).is_empty()
+
+
+## The first water curtain the straight path a -> b crosses:
+## {node, pos} (node may be null), or {} if none.
+func shield_crossing(a: Vector3, b: Vector3) -> Dictionary:
+	var best := 2.0
+	var out := {}
 	for i in _sh_c.size():
 		var n := _sh_n[i]
 		var da := (a - _sh_c[i]).dot(n)
 		var db := (b - _sh_c[i]).dot(n)
 		if da * db >= 0.0:
 			continue
-		if _inside_shield(i, a.lerp(b, da / (da - db)), 0.0):
-			return true
-	return false
+		var t := da / (da - db)
+		var p := a.lerp(b, t)
+		if t < best and _inside_shield(i, p, 0.0):
+			best = t
+			out = {"node": _sh_node[i], "pos": p}
+	return out
 
 
 ## Heat flux (W/m^2) arriving at `pos` from every registered source.
@@ -306,8 +322,13 @@ func _blow() -> void:
 			continue
 		var c := Wind.center_of(body)
 		var u := Vector3.ZERO
+		var knocks := false
 		for j: Dictionary in entry[1]:
-			u += Wind.jet_velocity(j, c)
+			var uj := Wind.jet_velocity(j, c)
+			if uj.length_squared() < 0.01 or _wind_blocked(space, j, body, c):
+				continue
+			u += uj
+			knocks = knocks or j.knocks_down
 		if u.length_squared() < 0.25:
 			continue
 		var v := rb.linear_velocity if rb else (cb.velocity if cb else Vector3.ZERO)
@@ -317,4 +338,17 @@ func _blow() -> void:
 				rb.sleeping = false
 			rb.apply_central_force(f)
 		else:
-			body.apply_wind(f)
+			body.apply_wind(f, knocks)
+
+
+## True if jet `j` can't reach `body` (centre `c`): a wall or prop stands
+## between its nozzle and the body, or a water shield does and the jet's
+## shield_blocks.
+func _wind_blocked(space: PhysicsDirectSpaceState3D, j: Dictionary, body: CollisionObject3D, c: Vector3) -> bool:
+	var from: Vector3 = j.origin
+	if j.shield_blocks and heat_blocked(from, c):
+		return true
+	var ex: Array[RID] = (j.exclude as Array[RID]).duplicate()
+	ex.append(body.get_rid())
+	var q := PhysicsRayQueryParameters3D.create(from, c, WIND_BLOCK_MASK, ex)
+	return not space.intersect_ray(q).is_empty()

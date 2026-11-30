@@ -12,6 +12,7 @@ extends Node3D
 ## touches it is quenched - the water takes its heat (warming, then boiling
 ## off as steam) - so nothing gets through: no blast, no flames, no heat. As a
 ## water curtain it also blocks radiant heat (ElementWorld heat panels).
+## Wind blows straight through it (wind_through: ripples and spray).
 ## Enemy flames (GPU particles) collide with it and spread over it; the
 ## owner's own particles pass. Hits send big ripples across it.
 ## Local frame: origin at the wall's centre, the sheet spans X (across) and Y
@@ -41,6 +42,7 @@ var _hits := PackedVector4Array()
 var _hit_i := 0
 var _t := 0.0
 var _steam_cool := 0.0
+var _wind_cool := 0.0
 
 
 func _ready() -> void:
@@ -99,6 +101,7 @@ func _ready() -> void:
 func _process(delta: float) -> void:
 	_t += delta
 	_steam_cool = maxf(_steam_cool - delta, 0.0)
+	_wind_cool = maxf(_wind_cool - delta, 0.0)
 	open = move_toward(open, target_open, delta / grow_time)
 	_apply_open()
 	_mat.set_shader_parameter(&"now", _t)
@@ -171,6 +174,19 @@ func quench_burst(pos: Vector3, strength := 1.0) -> void:
 ## True if this wall belongs to `c` (its own fire passes it).
 func is_friendly_to(c: Caster) -> bool:
 	return c != null and c.friendly_bodies().has(body)
+
+
+## Wind blowing through the wall at `pos` along `dir` at `speed` m/s (air
+## goes through a sheet of falling water): ripples spread from where it
+## crosses and water is torn off downwind (rate-limited).
+func wind_through(pos: Vector3, dir: Vector3, speed: float) -> void:
+	if _wind_cool > 0.0 or speed < 3.0:
+		return
+	_wind_cool = 0.11
+	var k := clampf(speed / 30.0, 0.15, 1.0)
+	var jitter := (global_basis.x * randf_range(-1.0, 1.0) + global_basis.y * randf_range(-1.0, 1.0)) * 0.25
+	_ripple(pos + jitter, 1.4 * k)
+	WaterFx.spawn_splash(get_parent(), pos + jitter + dir * 0.12, dir, 0.35 * k, minf(speed * 0.3, 9.0))
 
 
 ## Something watery or solid struck the wall.

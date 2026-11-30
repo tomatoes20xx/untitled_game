@@ -1,0 +1,17 @@
+[gd_resource type="Resource" script_class="WindGustSpell" format=3]
+
+[ext_resource type="Script" path="res://spells/wind/wind_gust_spell.gd" id="1_spell"]
+
+[resource]
+script = ExtResource("1_spell")
+speed = 30.0
+reach = 16.0
+id = &"enemy_gust"
+display_name = "Gust"
+description = "An enemy's gust: blows through a water shield and knocks you down. Dash out of it or get behind something solid."
+element = &"wind"
+hand_style = 0
+icon_color = Color(0.78, 0.95, 0.9, 1)
+on_deflect = 1
+shield_blocks = false
+knocks_down = true

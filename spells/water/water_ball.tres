@@ -1,6 +1,6 @@
-[gd_resource type="Resource" script_class="WaterBallSpell" format=3]
+[gd_resource type="Resource" script_class="WaterBallSpell" format=3 uid="uid://c7v13fo3ifdr2"]
 
-[ext_resource type="Script" path="res://spells/water/water_ball_spell.gd" id="1_spell"]
+[ext_resource type="Script" uid="uid://df7a0csh0xkl3" path="res://spells/water/water_ball_spell.gd" id="1_spell"]
 
 [resource]
 script = ExtResource("1_spell")
@@ -10,3 +10,4 @@ description = "Flick to throw a heavy ball of water that splashes, soaks and put
 element = &"water"
 hand_style = 1
 icon_color = Color(0.3, 0.62, 1, 1)
+knocks_down = true

@@ -71,6 +71,19 @@ func throw(velocity: Vector3) -> void:
 	linear_velocity = velocity
 
 
+## The spell that made it (its on_deflect etc.). Subclasses return theirs.
+func attack_spell() -> Spell:
+	return null
+
+
+## Bursts where it is, right now (a whirlwind it backfires in). Its blast
+## still counts as its thrower's, so it hurts whoever is next to it.
+## Subclasses: burst / splash.
+func detonate() -> void:
+	_done = true
+	queue_free()
+
+
 ## Subclasses: put their visuals on the new thrower's vfx layer etc.
 func _on_claimed() -> void:
 	pass

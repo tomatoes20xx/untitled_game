@@ -22,13 +22,18 @@ const AIR_DENSITY := 1.2   # kg/m^3
 
 
 ## A jet for ElementWorld.add_air_jet(). `exclude` = RIDs of bodies it must
-## not push (its caster); `tag` = the caster's heat tag.
+## not push (its caster); `tag` = the caster's heat tag. `knocks_down`: a
+## body it blows off its feet is knocked down; `shield_blocks`: a water
+## shield stops it (air goes through a sheet of falling water, so by default
+## it doesn't). Walls and props always stop it.
 static func jet(origin: Vector3, dir: Vector3, speed: float, core: float, spread_deg: float, reach: float,
-		front: float, nozzle := 0.3, exclude: Array[RID] = [], tag := 0) -> Dictionary:
+		front: float, nozzle := 0.3, exclude: Array[RID] = [], tag := 0, knocks_down := true,
+		shield_blocks := false) -> Dictionary:
 	return {
 		"origin": origin, "dir": dir.normalized(), "speed": speed, "core": maxf(core, 0.05),
 		"spread": tan(deg_to_rad(spread_deg)), "reach": reach, "front": minf(front, reach),
-		"nozzle": nozzle, "exclude": exclude, "tag": tag,
+		"nozzle": nozzle, "exclude": exclude, "tag": tag, "knocks_down": knocks_down,
+		"shield_blocks": shield_blocks,
 	}
 
 

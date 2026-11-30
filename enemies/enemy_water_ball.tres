@@ -1,0 +1,16 @@
+[gd_resource type="Resource" script_class="WaterBallSpell" format=3]
+
+[ext_resource type="Script" path="res://spells/water/water_ball_spell.gd" id="1_spell"]
+
+[resource]
+script = ExtResource("1_spell")
+speed = 14.0
+id = &"enemy_water_ball"
+display_name = "Water Ball"
+description = "An enemy's water ball: slower than the player's, lobbed. Too heavy to deflect; it knocks you down unless a water shield takes it."
+element = &"water"
+hand_style = 1
+icon_color = Color(0.3, 0.62, 1, 1)
+on_deflect = 1
+shield_blocks = true
+knocks_down = true

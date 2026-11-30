@@ -1,12 +1,11 @@
-[gd_resource type="Resource" script_class="FireSpraySpell" format=3]
+[gd_resource type="Resource" script_class="FireSpraySpell" format=3 uid="uid://b6152n7waqjst"]
 
-[ext_resource type="Script" path="res://spells/fire/fire_spray_spell.gd" id="1_spell"]
+[ext_resource type="Script" uid="uid://tikt44htw6pe" path="res://spells/fire/fire_spray_spell.gd" id="1_spell"]
 
 [resource]
 script = ExtResource("1_spell")
 id = &"fire_spray"
 display_name = "Fire Spray"
 description = "Raise your palm and hold to pour out a jet of fire."
-element = &"fire"
-hand_style = 0
 icon_color = Color(1, 0.32, 0.08, 1)
+on_deflect = 2

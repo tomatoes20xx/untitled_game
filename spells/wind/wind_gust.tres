@@ -1,6 +1,6 @@
-[gd_resource type="Resource" script_class="WindGustSpell" format=3]
+[gd_resource type="Resource" script_class="WindGustSpell" format=3 uid="uid://cc1ltx5sakuie"]
 
-[ext_resource type="Script" path="res://spells/wind/wind_gust_spell.gd" id="1_spell"]
+[ext_resource type="Script" uid="uid://cxo3crkijdqeg" path="res://spells/wind/wind_gust_spell.gd" id="1_spell"]
 
 [resource]
 script = ExtResource("1_spell")
@@ -8,5 +8,6 @@ id = &"wind_gust"
 display_name = "Gust"
 description = "Raise your palm and hold: a jet of wind that shoves things - the smaller they are, the further."
 element = &"wind"
-hand_style = 0
 icon_color = Color(0.78, 0.95, 0.9, 1)
+shield_blocks = false
+knocks_down = true

@@ -4,15 +4,17 @@ extends CharacterBody3D
 ## fire orb floating at its right hand). It keeps its distance from the
 ## player - strafing, backing off when they come too close, closing in when
 ## they are far, never straying more than `leash` m from where it was placed -
-## and throws fireballs at the player whenever it can see them, through the
-## same spell system the player uses (an EnemyCaster). Before each throw the
-## orb swells and brightens for `charge_time`: that is the tell to dodge or
-## raise a shield.
+## and casts its `spell` at the player whenever it can see them, through the
+## same spell system the player uses (an EnemyCaster): a FLICK spell is
+## thrown (a fireball, a water ball), a PALM spell is held for burst_time (a
+## gust, a fire spray). Before each throw or burst the orb swells and
+## brightens for `charge_time`: that is the tell to dodge or raise the right
+## defence (the spell's on_deflect / shield_blocks decide which works).
 ##
 ## Health: the player's fire hurts it (BodyHeat: blasts, flames, radiant
-## heat; it smoulders while burnt), water balls hit it and knock it back,
-## which also breaks its charge. At 0 HP it collapses and is gone a few
-## seconds later.
+## heat; it smoulders while burnt), water balls hit it and knock it down
+## (KNOCKDOWN_TIME on the ground), which also breaks its charge. At 0 HP it
+## collapses and is gone a few seconds later.
 ##
 ## SIZE scales the whole body: its mass goes with the volume (size^3), the
 ## area the wind catches with size^2. Wind (ElementWorld air jets ->
@@ -37,6 +39,9 @@ static var active := true
 @export var interval := 5.0
 ## The tell: seconds the orb charges before a throw.
 @export var charge_time := 0.8
+## PALM spells (gust, fire spray): seconds it keeps the spell going after
+## each charge.
+@export var burst_time := 1.2
 @export var sight_range := 45.0
 ## It tries to stay between these distances (m) from the player.
 @export var keep_distance := Vector2(8.0, 20.0)
@@ -66,6 +71,8 @@ const SLAM_HP_PER_MS := 4.0
 const WIND_LIFT := 0.2
 ## Falling this far below the level kills it.
 const KILL_Y := -30.0
+## Seconds on the ground after a blow that knocks down (a water ball).
+const KNOCKDOWN_TIME := 1.0
 
 var health: Health
 var heat: BodyHeat
@@ -97,6 +104,9 @@ var _lag := 1.0
 var _t := randf() * 10.0
 var _wind := Vector3.ZERO       # wind force gathered for this tick (N)
 var _blown := 0.0               # > 0: off its feet (s left once it slows down)
+var _down := 0.0                # > 0: knocked down by a blow (s left on the ground)
+var _down_k := 0.0              # 0..1 how far the body has toppled (looks)
+var _burst := 0.0               # PALM spells: s left of the current burst
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 var _visual: Node3D
@@ -289,22 +299,48 @@ func chest() -> Vector3:
 # --- Damage --------------------------------------------------------------------------
 
 ## A shove (N*s) - a water ball, a blast. `tag` is the heat tag of whoever
-## caused it: the enemies' own team doesn't shove each other. Breaks a charge.
-func knockback(impulse: Vector3, tag := 0) -> void:
+## caused it: the enemies' own team doesn't shove each other. Breaks a
+## charge; `knocks_down` also puts it on the ground for KNOCKDOWN_TIME.
+func knockback(impulse: Vector3, tag := 0, knocks_down := false) -> void:
 	if dead or tag == EnemyCaster.TEAM_TAG:
 		return
 	var dv := impulse / mass
 	dv.y = maxf(dv.y, 0.0) + dv.length() * 0.2
 	velocity += dv
 	_stagger = 0.5
-	if charge > 0.0:
-		_timer = charge_time + 0.6
-		charge = 0.0
+	_interrupt()
+	if knocks_down:
+		_down = KNOCKDOWN_TIME
 
 
 ## Wind on the body this tick (N), from ElementWorld. Used in _physics_process.
-func apply_wind(force: Vector3) -> void:
+## (Wind that beats its grip already has it off its feet - "blown".)
+func apply_wind(force: Vector3, _knocks_down := true) -> void:
 	_wind += force
+
+
+## True while knocked down by a blow or blown about by wind.
+func is_down() -> bool:
+	return _down > 0.0 or _blown > 0.0
+
+
+func _is_palm() -> bool:
+	return spell != null and spell.hand_style == Spell.HandStyle.PALM
+
+
+## Ends a PALM spell's burst (a FLICK spell's cast keeps burning at the orb).
+func _stop_palm() -> void:
+	if _is_palm():
+		_stop_cast()
+		_burst = 0.0
+
+
+## Knocked out of its cast: the charge is lost, a held spell stops.
+func _interrupt() -> void:
+	if charge > 0.0 or _cast and _is_palm():
+		_stop_palm()
+		_timer = charge_time + 0.6
+		charge = 0.0
 
 
 ## True while the wind has it off its feet.
@@ -361,7 +397,9 @@ func _physics_process(delta: float) -> void:
 		_unseen_t = 0.0 if _sees else _unseen_t + delta
 		want = _steer(delta)
 	_feel_wind(on_floor, delta)
-	if _blown > 0.0:
+	if on_floor:
+		_down = maxf(_down - delta, 0.0)
+	if is_down():
 		# Off its feet: only the wind, its weight and sliding friction move it.
 		var hv := Vector3(velocity.x, 0.0, velocity.z)
 		if on_floor and hv.length() > 0.0:
@@ -392,9 +430,8 @@ func _feel_wind(on_floor: bool, delta: float) -> void:
 	var fh := Vector3(f.x, 0.0, f.z)
 	var hold := grip * mass * _gravity if on_floor else 0.0
 	if fh.length() > maxf(hold, 1.0):
-		if _blown <= 0.0 and charge > 0.0:
-			_timer = charge_time + 0.6     # knocked out of its cast
-			charge = 0.0
+		if _blown <= 0.0:
+			_interrupt()                   # knocked out of its cast
 		_blown = 0.3
 		velocity += f / mass * delta
 		velocity.y += WIND_LIFT * (fh.length() - hold) / mass * delta
@@ -518,23 +555,40 @@ func _process(delta: float) -> void:
 	_update_looks(delta)
 
 
+## FLICK spells: the cast burns at the orb the whole fight and every charge
+## ends in a flick (a throw). PALM spells (gust, spray): each charge ends in
+## a burst - the spell is held for burst_time, then let go.
 func _think_cast(delta: float) -> void:
 	if not active or spell == null or not _engaged():
 		_stop_cast()
 		charge = move_toward(charge, 0.0, delta * 3.0)
 		_timer = maxf(_timer, charge_time + randf_range(0.3, 0.9))
 		return
-	_start_cast()       # fire burns at the orb while it fights
-	if not _sees or _blown > 0.0:
+	var palm := _is_palm()
+	if not palm:
+		_start_cast()       # fire burns at the orb while it fights
+	elif _cast:
+		_burst -= delta
+		charge = 1.0
+		if _burst <= 0.0 or not _sees or is_down():
+			_stop_palm()
+			_timer = interval * randf_range(0.75, 1.25)
+			charge = 0.0
+		return
+	if not _sees or is_down():
 		charge = move_toward(charge, 0.0, delta * 3.0)
 		_timer = maxf(_timer, charge_time + 0.3)
 		return
 	_timer -= delta
 	charge = clampf(1.0 - _timer / charge_time, 0.0, 1.0)
 	if _timer <= 0.0:
-		_cast.on_flick()
-		_timer = interval * randf_range(0.75, 1.25)
-		charge = 0.0
+		if palm:
+			_start_cast()
+			_burst = burst_time
+		else:
+			_cast.on_flick()
+			_timer = interval * randf_range(0.75, 1.25)
+			charge = 0.0
 
 
 func _start_cast() -> void:
@@ -557,6 +611,11 @@ func _stop_cast() -> void:
 
 func _update_looks(delta: float) -> void:
 	var on := active and not dead
+	# Knocked down / blown off its feet: it topples backwards, then gets up.
+	if not dead:
+		var down := is_down()
+		_down_k = move_toward(_down_k, 1.0 if down else 0.0, delta * (5.0 if down else 2.5))
+		_visual.rotation.x = 1.25 * smoothstep(0.0, 1.0, _down_k)
 	_orb.position = MUZZLE + Vector3(0, sin(_t * 2.1) * 0.025, 0)
 	_orb.scale = Vector3.ONE * (1.0 + charge * 0.9)
 	var glow := 0.8 + charge * 4.0

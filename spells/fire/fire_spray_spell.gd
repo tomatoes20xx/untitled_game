@@ -32,6 +32,15 @@ extends Spell
 ## Gameplay parcels emitted per second.
 @export var parcel_rate := 45.0
 
+@export_group("Backfire")
+## (on_deflect BACKFIRE) A whirlwind that pulls in this much of the jet's
+## heat (J) bursts into a fire whirl in its caster's hand: the full jet
+## (320 kW) gets there in about a third of a second.
+@export var backfire_after_j := 100000.0
+## Heat of that burst (J) and its shove (N*s).
+@export var backfire_blast_j := 700000.0
+@export var backfire_push := 10.0
+
 
 func create_cast() -> SpellCast:
 	return FireSprayCast.new()
