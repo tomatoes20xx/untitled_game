@@ -1,5 +1,5 @@
 class_name SpellCaster
-extends Node
+extends Caster
 ## Lets the player cast spells with their hands. Child of the Player.
 ##
 ## Each hand (1 = right on cast_right, -1 = left on cast_left) has its own
@@ -9,6 +9,8 @@ extends Node
 ## SpellCast runs until the button is released and its effects have finished.
 ## FLICK spells get on_flick() at every snap of the hand's flick.
 ## Later: mana / overheating checks go in _can_cast().
+## toggle_enemies (T) switches enemy attacks on / off.
+## A dead player (Health) can't cast.
 
 signal spell_selected(side: float, index: int)
 
@@ -16,7 +18,7 @@ signal spell_selected(side: float, index: int)
 @export var hands_path := NodePath("../Head/Camera3D/Hands")
 @export var camera_path := NodePath("../Head/Camera3D")
 @export var aim_distance := 150.0
-@export_flags_3d_physics var aim_mask := 1 | 8
+@export_flags_3d_physics var aim_mask := 1 | 4 | 8
 ## Only cast while the mouse is captured (so clicking the UI doesn't cast).
 @export var needs_captured_mouse := true
 
@@ -27,6 +29,7 @@ var _selected := {1.0: 0, -1.0: 0}
 var _casts := {1.0: null, -1.0: null}
 var _ending: Array[SpellCast] = []
 var _player: CollisionObject3D
+var _health: Health
 
 
 func _ready() -> void:
@@ -34,6 +37,8 @@ func _ready() -> void:
 	hands = get_node(hands_path) as Node3D
 	camera = get_node(camera_path) as Camera3D
 	_player = get_parent() as CollisionObject3D
+	_player.add_to_group(&"player")
+	_health = Health.of(_player)
 	hands.external_input = true
 	hands.flicked.connect(_on_hand_flicked)
 	for side in [1.0, -1.0]:
@@ -79,6 +84,9 @@ func _apply_hand_style(side: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	if event.is_action_pressed("toggle_enemies"):
+		Enemy.active = not Enemy.active
+		return
 	for i in 5:
 		if event.is_action_pressed("spell_%d" % (i + 1)) and i < spells.size():
 			select_spell(i)
@@ -98,6 +106,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _process(delta: float) -> void:
 	var captured := Input.mouse_mode == Input.MOUSE_MODE_CAPTURED or not needs_captured_mouse
+	captured = captured and not (_health and _health.dead)
 	for side: float in [1.0, -1.0]:
 		var action := "cast_right" if side > 0.0 else "cast_left"
 		var cast: SpellCast = _casts[side]
@@ -148,22 +157,24 @@ func _on_hand_flicked(side: float) -> void:
 		c.on_flick()
 
 
-# --- Helpers for spells ------------------------------------------------------------
-
-## Where effects go: the current level.
-func world_root() -> Node:
-	return get_tree().current_scene
-
+# --- Caster API (see caster.gd) ----------------------------------------------------
 
 ## The world point under the crosshair (or far along the view if nothing is hit).
 func aim_point() -> Vector3:
 	var from := camera.global_position
 	var dir := -camera.global_basis.z
 	var q := PhysicsRayQueryParameters3D.create(from, from + dir * aim_distance, aim_mask)
-	if _player:
-		q.exclude = [_player.get_rid()]
+	q.exclude = friendly_rids()
 	var hit := camera.get_world_3d().direct_space_state.intersect_ray(q)
 	return hit.position if hit else from + dir * aim_distance
+
+
+func view_transform() -> Transform3D:
+	return camera.global_transform
+
+
+func body_position() -> Vector3:
+	return _player.global_position if _player else super()
 
 
 ## A point on a hand: &"palm" (-Z = out of the palm) or &"pinch" (fingertips).
@@ -181,5 +192,14 @@ func flick_wind(side: float) -> float:
 	return hands.get_flick_wind(side)
 
 
-func player_body() -> CollisionObject3D:
-	return _player
+func friendly_bodies() -> Array[CollisionObject3D]:
+	var out := super()
+	if _player:
+		out.append(_player)
+	return out
+
+
+## The player's own spell particles go on the friendly layer, so the
+## player's own water shield lets their own fire through.
+func vfx_layer() -> int:
+	return FireFx.LAYER_FRIENDLY_VFX

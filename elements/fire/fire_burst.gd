@@ -11,6 +11,8 @@ var blast_radius := 3.5
 var patch_time := 3.0
 var patch_power_w := 90000.0
 var normal := Vector3.UP
+## Heat tag of whoever threw it (its heat never burns them).
+var tag := 0
 
 var _t := 0.0
 var _flash: OmniLight3D
@@ -21,8 +23,9 @@ var _seed := randf() * 50.0
 
 
 static func spawn(parent: Node, pos: Vector3, hit_normal: Vector3, energy: float, push: float,
-		radius: float, patch_seconds: float) -> FireBurst:
+		radius: float, patch_seconds: float, heat_tag := 0) -> FireBurst:
 	var b := FireBurst.new()
+	b.tag = heat_tag
 	b.energy_j = energy
 	b.impulse = push
 	b.blast_radius = radius
@@ -59,24 +62,27 @@ func _go() -> void:
 	_flash.global_position = pos + normal * 0.4
 
 	# Heat: everything around gets its share of the released energy.
-	ElementWorld.deposit_heat(pos, energy_j)
-	# Blast: shove physics props away from the impact.
+	ElementWorld.deposit_heat(pos, energy_j, 8.0, tag)
+	# Blast: shove physics props and enemies away from the impact.
 	var q := PhysicsShapeQueryParameters3D.new()
 	var s := SphereShape3D.new()
 	s.radius = blast_radius
 	q.shape = s
 	q.transform = Transform3D(Basis(), pos)
-	q.collision_mask = 8   # props
+	q.collision_mask = 8 | 4   # props, enemies
 	for hit in get_world_3d().direct_space_state.intersect_shape(q, 32):
-		var body := hit.collider as RigidBody3D
-		if body == null:
+		var node := hit.collider as Node3D
+		if node == null:
 			continue
-		var to := body.global_position - pos
+		var to := node.global_position - pos
 		var d := maxf(to.length(), 0.05)
 		var k := pow(clampf(1.0 - d / blast_radius, 0.0, 1.0), 1.5)
 		var dir := (to / d + normal * 0.35).normalized()
-		var off := Vector3(randf_range(-0.1, 0.1), randf_range(-0.1, 0.1), randf_range(-0.1, 0.1))
-		body.apply_impulse(dir * impulse * k, off)
+		if node is RigidBody3D:
+			var off := Vector3(randf_range(-0.1, 0.1), randf_range(-0.1, 0.1), randf_range(-0.1, 0.1))
+			(node as RigidBody3D).apply_impulse(dir * impulse * k, off)
+		elif node.has_method(&"knockback"):
+			node.knockback(dir * impulse * k, tag)
 	FireFx.spawn_scorch(get_parent(), pos, normal, 1.5)
 	# Smoke rises from the fire after the flash, not inside it.
 	smoke.emitting = false
@@ -112,4 +118,4 @@ func _process(delta: float) -> void:
 
 func _physics_process(_delta: float) -> void:
 	if _has_patch and _t < patch_time:
-		ElementWorld.add_heat_source(global_position + normal * 0.2, 0.4, patch_power_w)
+		ElementWorld.add_heat_source(global_position + normal * 0.2, 0.4, patch_power_w, tag)

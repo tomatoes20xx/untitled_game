@@ -17,6 +17,7 @@ func begin() -> void:
 		"turbulence": 0.6, "t_start": 1750.0, "cool_time": 0.22, "burn_frac": 0.4, "life_min": 0.12, "life_max": 0.28,
 		"size_start": 0.03, "size_end": 0.075,
 	}, 60, 0.3, {"intensity": 2.6, "soot_opacity": 0.0})
+	_flame.layers = caster.vfx_layer()
 	add_child(_flame)
 	_light = FireFx.make_light(1750.0, 0.0, 1.8)
 	add_child(_light)
@@ -42,7 +43,7 @@ func on_flick() -> void:
 	var from := caster.hand_point(side, &"pinch").origin
 	var dir := (caster.aim_point() - from).normalized()
 	from += dir * 0.16
-	Fireball.launch(caster.world_root(), from, dir * s.speed, s, caster.player_body())
+	Fireball.launch(caster.world_root(), from, dir * s.speed, s, caster)
 
 
 func is_finished() -> bool:

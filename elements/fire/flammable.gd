@@ -7,7 +7,11 @@ extends Node3D
 ##   C dT/dt = flux * area - h * area * (T - T_ambient)
 ## Past ignite_temp_k it ignites: flames + smoke + light, it becomes a heat
 ## source itself (so fire spreads to neighbours), burns its fuel, chars,
-## loses mass, then burns out. cool() lets water / ice put it out later.
+## loses mass, then burns out.
+## Water (soak): water on the surface takes heat first - warming to 100 C and
+## boiling off (latent heat) - before the surface can heat up, so wet things
+## resist catching fire until they dry. Enough water on a burning object
+## takes away more heat than the fire makes and puts it out (with steam).
 
 signal ignited
 signal extinguished
@@ -28,6 +32,10 @@ signal burnt_out
 @export var burn_power_w := 250000.0
 ## Fraction of its mass gone when burnt out.
 @export var mass_loss := 0.5
+## Most water its surface holds (kg).
+@export var max_water_kg := 1.5
+## Water lost to drying per second at room temperature (kg/s).
+@export var dry_rate := 0.004
 
 @export_group("Look")
 ## Half size of the burning volume, in the parent's space.
@@ -40,6 +48,7 @@ var temperature_k := 293.0
 var burning := false
 var fuel := 1.0          # 1 = untouched, 0 = burnt out
 var fire := 0.0          # 0..1 how strongly it is burning right now
+var water_kg := 0.0      # water soaked into its surface
 
 var _body: Node3D
 var _base_mass := 0.0
@@ -99,9 +108,45 @@ func heat_area() -> float:
 func absorb_heat(energy_j: float, _from_pos := Vector3.ZERO) -> void:
 	if burning:
 		return
-	temperature_k += energy_j / heat_capacity
+	temperature_k += _evaporate(energy_j) / heat_capacity
 	if temperature_k >= ignite_temp_k:
 		ignite()
+
+
+## Water on the surface boils off before the surface heats: returns the heat
+## left over once the water present has taken its share.
+func _evaporate(energy_j: float) -> float:
+	if water_kg <= 0.0 or energy_j <= 0.0:
+		return energy_j
+	var boil := minf(water_kg, energy_j / ElementWorld.WATER_QUENCH_J_PER_KG)
+	water_kg -= boil
+	return energy_j - boil * ElementWorld.WATER_QUENCH_J_PER_KG
+
+
+## Water poured on it (ElementWorld.soak_sphere). Returns true if that put
+## its fire out.
+func soak(kg: float) -> bool:
+	if kg <= 0.0:
+		return false
+	var can_take := kg * ElementWorld.WATER_QUENCH_J_PER_KG
+	if burning:
+		# To go out, the water must take the heat above ignition plus about
+		# a second of the fire's own output.
+		var need := heat_capacity * (temperature_k - ignite_temp_k + 60.0) + burn_power_w * fire * 1.0
+		if can_take >= need:
+			burning = false
+			fire *= 0.3
+			temperature_k = ignite_temp_k - 80.0
+			water_kg = minf(water_kg + kg * (1.0 - need / can_take), max_water_kg)
+			extinguished.emit()
+			return true
+		fire *= 1.0 - can_take / need
+		return false
+	var hot := heat_capacity * maxf(temperature_k - ElementWorld.AMBIENT_K, 0.0)
+	var used := minf(hot, can_take)
+	temperature_k -= used / heat_capacity
+	water_kg = minf(water_kg + kg * (1.0 - used / can_take), max_water_kg)
+	return false
 
 
 ## Cooling from outside (water, ice). Drops below ignition put the fire out.
@@ -135,9 +180,10 @@ func _physics_process(delta: float) -> void:
 	else:
 		fire = move_toward(fire, 0.0, delta * 0.8)
 		var flux := ElementWorld.heat_flux_at(global_position, tag)
-		var gain := flux * absorb_area
+		var gain := _evaporate(flux * absorb_area * delta) / delta
 		var loss := cooling * absorb_area * (temperature_k - ElementWorld.AMBIENT_K)
 		temperature_k += (gain - loss) / heat_capacity * delta
+		water_kg = maxf(water_kg - dry_rate * delta, 0.0)
 		if temperature_k >= ignite_temp_k and fuel > 0.0:
 			ignite()
 	if _base_mass > 0.0:
@@ -164,7 +210,9 @@ func _process(delta: float) -> void:
 	var glow := fire * (0.55 + 0.45 * FireFx.flicker(_t * 0.7, _seed + 3.0))
 	for i in _mats.size():
 		var m := _mats[i]
-		m.albedo_color = _base_colors[i].lerp(char_color, clampf(charred * 1.6, 0.0, 0.92))
+		var wet := 1.0 - 0.4 * clampf(water_kg / (max_water_kg * 0.4), 0.0, 1.0)
+		m.albedo_color = _base_colors[i].lerp(char_color, clampf(charred * 1.6, 0.0, 0.92)) * Color(wet, wet, wet)
+		m.roughness = lerpf(0.85, 0.35, 1.0 - wet)
 		m.emission_enabled = glow > 0.01
 		m.emission = ember_color
 		m.emission_energy_multiplier = glow * charred * 1.8

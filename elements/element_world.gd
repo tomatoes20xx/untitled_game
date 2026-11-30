@@ -3,20 +3,32 @@ extends Node
 ##
 ## HEAT. Anything hot - flames, fireballs, burning objects - registers a heat
 ## source every physics tick with add_heat_source(); things that react to
-## heat (Flammable now; ice, water, ... later) read heat_flux_at() during the
-## next tick, so the order nodes run in never matters. A source radiates its
-## power in all directions: flux = P / (4 pi d^2), with d clamped to the
-## source radius (inside a flame the flux stops growing).
-## Sudden releases (explosions) use deposit_heat(), which hands energy
-## straight to every heat receiver in range.
+## heat (Flammable, the player, ...) read heat_flux_at() during the next tick,
+## so the order nodes run in never matters. A source radiates its power in
+## all directions: flux = P / (4 pi d^2), with d clamped to the source radius.
+## Sudden releases (explosions) use deposit_heat().
+## Sources carry a tag (the caster's heat_tag) so a caster's own fire never
+## burns the caster: receivers return it from heat_ignore_tag().
+##
+## WATER. soak_sphere() pours water over the receivers near a point (they
+## cool, their fires go out, they get wet). Water shields register as heat
+## shields every tick - discs or rectangular panels (a curved water wall is a
+## row of panels): a sheet of water absorbs infrared strongly (that is what
+## firefighters' water curtains do), so heat whose straight path crosses one
+## does not get through.
 ##
 ## Heat receivers are nodes in group "heat_receiver" with
 ##   absorb_heat(energy_j: float, from_pos: Vector3)
 ##   heat_area() -> float            (m^2 that soaks up heat)
-##   cool(kelvin: float)             (water / ice will call this via cool_sphere)
+## and optionally
+##   heat_ignore_tag() -> int        (heat with this tag is ignored)
+##   soak(water_kg: float) -> bool   (true if it put out a fire)
+##   cool(kelvin: float)
 
 const AMBIENT_K := 293.0
 const RECEIVER_GROUP := &"heat_receiver"
+## Heat water takes when it warms from ambient to 100 C and boils away (J/kg).
+const WATER_QUENCH_J_PER_KG := 4186.0 * 80.0 + 2.26e6
 
 # Sources readable this tick (registered last tick) ...
 var _pos := PackedVector3Array()
@@ -28,6 +40,21 @@ var _next_pos := PackedVector3Array()
 var _next_rad := PackedFloat32Array()
 var _next_pow := PackedFloat32Array()
 var _next_tag := PackedInt64Array()
+# Heat shields (water curtains): centre, normal, radius.
+# Heat shields: centre, normal, "up" axis, half extents (x = across,
+# y = up; a disc has both = radius and round = true).
+var _sh_c := PackedVector3Array()
+var _sh_n := PackedVector3Array()
+var _sh_u := PackedVector3Array()
+var _sh_e := PackedVector2Array()
+var _sh_round: Array[bool] = []
+var _sh_node: Array[Node] = []
+var _next_sh_c := PackedVector3Array()
+var _next_sh_n := PackedVector3Array()
+var _next_sh_u := PackedVector3Array()
+var _next_sh_e := PackedVector2Array()
+var _next_sh_round: Array[bool] = []
+var _next_sh_node: Array[Node] = []
 
 
 func _ready() -> void:
@@ -44,10 +71,28 @@ func _physics_process(_delta: float) -> void:
 	_next_rad = PackedFloat32Array()
 	_next_pow = PackedFloat32Array()
 	_next_tag = PackedInt64Array()
+	_sh_c = _next_sh_c
+	_sh_n = _next_sh_n
+	_sh_u = _next_sh_u
+	_sh_e = _next_sh_e
+	_sh_round = _next_sh_round
+	_sh_node = _next_sh_node
+	_next_sh_c = PackedVector3Array()
+	_next_sh_n = PackedVector3Array()
+	_next_sh_u = PackedVector3Array()
+	_next_sh_e = PackedVector2Array()
+	_next_sh_round = []
+	_next_sh_node = []
+
+
+## Forgets every heat source and shield (the level is being reloaded).
+func reset() -> void:
+	for i in 2:
+		_physics_process(0.0)
 
 
 ## Registers heat for this physics tick (call every tick while hot).
-## `tag` lets a receiver ignore its own heat (pass its instance id).
+## `tag` = the heat_tag of whoever made it (or the receiver's own id).
 func add_heat_source(pos: Vector3, radius: float, power_w: float, tag := 0) -> void:
 	if power_w <= 0.0:
 		return
@@ -57,6 +102,73 @@ func add_heat_source(pos: Vector3, radius: float, power_w: float, tag := 0) -> v
 	_next_tag.append(tag)
 
 
+## Registers a water curtain disc that blocks heat this physics tick.
+## `node` is told when hot gas is quenched next to it (water_shield_near).
+func add_heat_shield(center: Vector3, normal: Vector3, radius: float, node: Node = null) -> void:
+	if radius <= 0.01:
+		return
+	var n := normal.normalized()
+	_add_shield(center, n, _any_perpendicular(n), Vector2(radius, radius), true, node)
+
+
+## Registers a rectangular water panel (half_extents.x across, .y along `up`).
+func add_heat_panel(center: Vector3, normal: Vector3, up: Vector3, half_extents: Vector2, node: Node = null) -> void:
+	if half_extents.x <= 0.01 or half_extents.y <= 0.01:
+		return
+	var n := normal.normalized()
+	var u := (up - n * up.dot(n)).normalized()
+	_add_shield(center, n, u, half_extents, false, node)
+
+
+func _add_shield(c: Vector3, n: Vector3, u: Vector3, e: Vector2, is_round: bool, node: Node) -> void:
+	_next_sh_c.append(c)
+	_next_sh_n.append(n)
+	_next_sh_u.append(u)
+	_next_sh_e.append(e)
+	_next_sh_round.append(is_round)
+	_next_sh_node.append(node)
+
+
+static func _any_perpendicular(n: Vector3) -> Vector3:
+	return n.cross(Vector3.RIGHT if absf(n.x) < 0.9 else Vector3.UP).normalized()
+
+
+## True if `p` (a point in shield i's plane, or near it) lies inside shield i
+## grown by `margin`.
+func _inside_shield(i: int, p: Vector3, margin: float) -> bool:
+	var d := p - _sh_c[i]
+	var u := _sh_u[i]
+	var across := u.cross(_sh_n[i])
+	var e := _sh_e[i] + Vector2(margin, margin)
+	var x := d.dot(across)
+	var y := d.dot(u)
+	if _sh_round[i]:
+		return x * x + y * y <= e.x * e.x
+	return absf(x) <= e.x and absf(y) <= e.y
+
+
+## The water curtain (its node) whose sheet is within `margin` of `pos`, or
+## null. Hot gas that close is cooled by the water (it boils off as steam).
+func water_shield_near(pos: Vector3, margin: float) -> Node:
+	for i in _sh_c.size():
+		if absf((pos - _sh_c[i]).dot(_sh_n[i])) <= margin and _inside_shield(i, pos, margin):
+			return _sh_node[i]
+	return null
+
+
+## True if the straight path a -> b crosses a water curtain.
+func heat_blocked(a: Vector3, b: Vector3) -> bool:
+	for i in _sh_c.size():
+		var n := _sh_n[i]
+		var da := (a - _sh_c[i]).dot(n)
+		var db := (b - _sh_c[i]).dot(n)
+		if da * db >= 0.0:
+			continue
+		if _inside_shield(i, a.lerp(b, da / (da - db)), 0.0):
+			return true
+	return false
+
+
 ## Heat flux (W/m^2) arriving at `pos` from every registered source.
 func heat_flux_at(pos: Vector3, ignore_tag := 0) -> float:
 	var flux := 0.0
@@ -64,26 +176,47 @@ func heat_flux_at(pos: Vector3, ignore_tag := 0) -> float:
 		if ignore_tag != 0 and _tag[i] == ignore_tag:
 			continue
 		var d := maxf(pos.distance_to(_pos[i]), _rad[i])
-		flux += _pow[i] / (4.0 * PI * d * d)
+		var f := _pow[i] / (4.0 * PI * d * d)
+		if f > 1.0 and not _sh_c.is_empty() and heat_blocked(_pos[i], pos):
+			continue
+		flux += f
 	return flux
 
 
 ## Instant heat release at `pos` (an explosion): each receiver in range gets
 ## the share of `energy_j` its area intercepts at its distance.
-func deposit_heat(pos: Vector3, energy_j: float, max_range := 8.0) -> void:
+func deposit_heat(pos: Vector3, energy_j: float, max_range := 8.0, tag := 0) -> void:
 	for node in get_tree().get_nodes_in_group(RECEIVER_GROUP):
 		var r := node as Node3D
 		if r == null or not r.has_method("absorb_heat"):
 			continue
+		if tag != 0 and r.has_method("heat_ignore_tag") and r.heat_ignore_tag() == tag:
+			continue
 		var d := r.global_position.distance_to(pos)
-		if d > max_range:
+		if d > max_range or heat_blocked(pos, r.global_position):
 			continue
 		d = maxf(d, 0.35)
 		var area: float = r.heat_area() if r.has_method("heat_area") else 0.5
 		r.absorb_heat(energy_j * area / (4.0 * PI * d * d), pos)
 
 
-## Cools every heat receiver within `radius` (for water / ice spells).
+## Pours `water_kg` over the receivers within `radius` (more to the closest).
+## Returns how many fires it put out.
+func soak_sphere(pos: Vector3, radius: float, water_kg: float) -> int:
+	var out := 0
+	for node in get_tree().get_nodes_in_group(RECEIVER_GROUP):
+		var r := node as Node3D
+		if r == null or not r.has_method("soak"):
+			continue
+		var d := r.global_position.distance_to(pos)
+		if d > radius:
+			continue
+		if r.soak(water_kg * 0.6 * (1.0 - d / radius)):
+			out += 1
+	return out
+
+
+## Cools every heat receiver within `radius` (for ice spells).
 func cool_sphere(pos: Vector3, radius: float, kelvin: float) -> void:
 	for node in get_tree().get_nodes_in_group(RECEIVER_GROUP):
 		var r := node as Node3D

@@ -5,12 +5,77 @@ extends CanvasLayer
 ## no spell). The socket ring lights up while that hand is casting.
 ## Q / E switch the left / right hand's spell; clicking a panel cycles it too
 ## (left click = next, right click = previous).
+## Also: the player's health bar (bottom centre), a burn flash at the screen
+## edges when fire gets to the player (PlayerHeat), a red flash when they
+## get hurt (pulsing while health is low), a status line (enemies left,
+## whether they attack - T, restart - R) and the end-of-round messages.
 
 const MARGIN := 24.0
 const PANEL_SIZE := Vector2(250, 76)
+const HP_WIDTH := 340.0
 
 var _caster: SpellCaster
 var _panels := {}   # side -> {name: Label, socket: Socket}
+var _burn: ColorRect
+var _burn_mat: ShaderMaterial
+var _status: Label
+var _heat: PlayerHeat
+var _hurt_mat: ShaderMaterial
+var _hurt := 0.0
+var _hp_bar: HealthBar
+var _hp_text: Label
+var _player_hp: Health
+var _arena: Arena
+var _center: Label
+var _center_sub: Label
+
+const BURN_SHADER := """
+shader_type canvas_item;
+uniform float amount = 0.0;
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p * vec2(1.0, 0.85));
+	float edge = smoothstep(0.45, 1.3, r);
+	float flick = 0.85 + 0.15 * sin(TIME * 23.0 + p.x * 5.0 + p.y * 3.0);
+	vec3 col = mix(vec3(1.0, 0.62, 0.15), vec3(0.75, 0.1, 0.02), smoothstep(0.7, 1.3, r));
+	COLOR = vec4(col, clamp(edge * amount * flick, 0.0, 0.85));
+}
+"""
+
+const HURT_SHADER := """
+shader_type canvas_item;
+uniform float amount = 0.0;
+uniform float low = 0.0;
+void fragment() {
+	vec2 p = UV * 2.0 - 1.0;
+	float r = length(p * vec2(1.0, 0.8));
+	float edge = smoothstep(0.5, 1.35, r);
+	float a = clamp(amount + low * (0.3 + 0.2 * sin(TIME * 5.0)), 0.0, 1.0);
+	COLOR = vec4(0.55, 0.02, 0.02, edge * a * 0.8);
+}
+"""
+
+
+## The player's health bar: HP left in red, HP just lost as a pale strip
+## that drains after it.
+class HealthBar extends Control:
+	var fill := 1.0
+	var lag := 1.0
+
+	func _draw() -> void:
+		var r := Rect2(Vector2.ZERO, size)
+		var sb := StyleBoxFlat.new()
+		sb.set_corner_radius_all(int(size.y * 0.5))
+		sb.bg_color = Color(0, 0, 0, 0.55)
+		draw_style_box(sb, r.grow(2.0))
+		sb.bg_color = Color(0.16, 0.13, 0.13, 0.9)
+		draw_style_box(sb, r)
+		if lag > fill:
+			sb.bg_color = Color(1.0, 0.85, 0.62, 0.9)
+			draw_style_box(sb, Rect2(r.position, Vector2(maxf(size.x * lag, size.y), size.y)))
+		if fill > 0.0:
+			sb.bg_color = Color(0.86, 0.17, 0.12).lerp(Color(1.0, 0.3, 0.15), 0.5 - 0.5 * fill)
+			draw_style_box(sb, Rect2(r.position, Vector2(maxf(size.x * fill, size.y), size.y)))
 
 
 ## Round socket that holds a spell orb.
@@ -56,7 +121,12 @@ func _ready() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(root)
+	_build_burn(root)
+	_build_hurt(root)
 	_build_crosshair(root)
+	_build_status(root)
+	_build_health(root)
+	_build_center(root)
 	_caster = get_tree().get_first_node_in_group(&"spell_caster") as SpellCaster
 	if _caster == null:
 		push_warning("HandHUD: no SpellCaster in the scene")
@@ -67,7 +137,12 @@ func _ready() -> void:
 	_refresh()
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
+	if _heat == null or not is_instance_valid(_heat):
+		_heat = get_tree().get_first_node_in_group(&"player_heat") as PlayerHeat
+	_burn_mat.set_shader_parameter(&"amount", clampf(_heat.burn, 0.0, 1.2) if _heat else 0.0)
+	_update_health(delta)
+	_update_round()
 	if _caster == null:
 		return
 	for side: float in _panels:
@@ -76,6 +151,120 @@ func _process(_delta: float) -> void:
 		if sock.casting != casting:
 			sock.casting = casting
 			sock.queue_redraw()
+
+
+func _build_burn(root: Control) -> void:
+	_burn = ColorRect.new()
+	_burn.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_burn.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sh := Shader.new()
+	sh.code = BURN_SHADER
+	_burn_mat = ShaderMaterial.new()
+	_burn_mat.shader = sh
+	_burn.material = _burn_mat
+	root.add_child(_burn)
+
+
+func _build_hurt(root: Control) -> void:
+	var rect := ColorRect.new()
+	rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var sh := Shader.new()
+	sh.code = HURT_SHADER
+	_hurt_mat = ShaderMaterial.new()
+	_hurt_mat.shader = sh
+	rect.material = _hurt_mat
+	root.add_child(rect)
+
+
+func _build_health(root: Control) -> void:
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_CENTER_BOTTOM)
+	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	box.grow_vertical = Control.GROW_DIRECTION_BEGIN
+	box.offset_left = -HP_WIDTH * 0.5
+	box.offset_right = HP_WIDTH * 0.5
+	box.offset_bottom = -MARGIN - 10.0
+	box.offset_top = box.offset_bottom - 34.0
+	box.add_theme_constant_override("separation", 4)
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(box)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(row)
+	var cap := _label("HEALTH", 11, Color(1, 1, 1, 0.5))
+	cap.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(cap)
+	_hp_text = _label("100", 14, Color(1, 1, 1, 0.92))
+	row.add_child(_hp_text)
+	_hp_bar = HealthBar.new()
+	_hp_bar.custom_minimum_size = Vector2(HP_WIDTH, 12)
+	_hp_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_child(_hp_bar)
+
+
+func _build_center(root: Control) -> void:
+	var box := VBoxContainer.new()
+	box.set_anchors_preset(Control.PRESET_CENTER)
+	box.grow_horizontal = Control.GROW_DIRECTION_BOTH
+	box.grow_vertical = Control.GROW_DIRECTION_BOTH
+	box.offset_top = -120.0
+	box.offset_bottom = -40.0
+	box.offset_left = -300.0
+	box.offset_right = 300.0
+	box.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	root.add_child(box)
+	_center = _label("", 40, Color(1, 1, 1))
+	_center.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_center)
+	_center_sub = _label("", 15, Color(1, 1, 1, 0.75))
+	_center_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(_center_sub)
+
+
+func _update_health(delta: float) -> void:
+	if _player_hp == null or not is_instance_valid(_player_hp):
+		_player_hp = Health.of(get_tree().get_first_node_in_group(&"player"))
+		if _player_hp:
+			_player_hp.damaged.connect(func(amount: float, _k: StringName, _f: Vector3) -> void:
+				_hurt = minf(_hurt + amount / 20.0, 1.0))
+	_hurt = move_toward(_hurt, 0.0, delta * 1.6)
+	var f := _player_hp.fraction() if _player_hp else 1.0
+	var low := clampf((0.3 - f) / 0.3, 0.0, 1.0) if _player_hp and not _player_hp.dead else 0.0
+	_hurt_mat.set_shader_parameter(&"amount", _hurt)
+	_hurt_mat.set_shader_parameter(&"low", low)
+	_hp_bar.lag = move_toward(_hp_bar.lag, f, delta * 0.5) if _hp_bar.lag > f else f
+	_hp_bar.fill = f
+	_hp_bar.queue_redraw()
+	_hp_text.text = "%d" % ceili(_player_hp.hp) if _player_hp else ""
+
+
+func _update_round() -> void:
+	if _arena == null or not is_instance_valid(_arena):
+		_arena = get_tree().get_first_node_in_group(&"arena") as Arena
+	var attacks := "Enemy attacks: %s  [T]" % ("ON" if Enemy.active else "OFF")
+	if _arena == null:
+		_status.text = attacks
+		return
+	_status.text = "Enemies: %d / %d     %s     Restart  [R]" % [_arena.alive(), _arena.total, attacks]
+	if _arena.player_dead():
+		_center.text = "YOU DIED"
+		_center.add_theme_color_override("font_color", Color(0.95, 0.22, 0.15))
+		_center_sub.text = "Restarting in %d..." % ceili(_arena.restart_in())
+	elif _arena.won():
+		_center.text = "ALL ENEMIES DOWN"
+		_center.add_theme_color_override("font_color", Color(1.0, 0.85, 0.55))
+		_center_sub.text = "Press R to restart"
+	else:
+		_center.text = ""
+		_center_sub.text = ""
+
+
+func _build_status(root: Control) -> void:
+	_status = _label("", 12, Color(1, 1, 1, 0.5))
+	_status.position = Vector2(MARGIN, MARGIN * 0.6)
+	root.add_child(_status)
 
 
 func _build_crosshair(root: Control) -> void:

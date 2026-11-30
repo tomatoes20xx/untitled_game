@@ -25,10 +25,21 @@ float fire_radiance(float t) {
 	return max(r * r * r * r - 0.0227, 0.0) / 0.9773;
 }
 
+// Hashes of integer grid points, done in integer arithmetic so every caller
+// gets bit-identical results (float hashes get rounded differently in
+// neighbouring cells by the compiler, which shows up as straight seams).
+uint fire_hash_u(uint x) {
+	x ^= x >> 16u;
+	x *= 0x7feb352du;
+	x ^= x >> 15u;
+	x *= 0x846ca68bu;
+	x ^= x >> 16u;
+	return x;
+}
+
 float fire_hash21(vec2 p) {
-	p = fract(p * vec2(123.34, 456.21));
-	p += dot(p, p + 45.32);
-	return fract(p.x * p.y);
+	uvec2 q = uvec2(ivec2(floor(p + 0.5)));
+	return float(fire_hash_u(q.x * 1597334677u ^ fire_hash_u(q.y + 0x9e3779b9u)) >> 8u) / 16777215.0;
 }
 
 float fire_noise2(vec2 p) {
@@ -54,9 +65,9 @@ float fire_fbm2(vec2 p) {
 }
 
 float fire_hash31(vec3 p) {
-	p = fract(p * 0.3183099 + 0.1);
-	p *= 17.0;
-	return fract(p.x * p.y * p.z * (p.x + p.y + p.z));
+	uvec3 q = uvec3(ivec3(floor(p + 0.5)));
+	uint h = fire_hash_u(q.x * 1597334677u ^ fire_hash_u(q.y * 3812015801u ^ fire_hash_u(q.z + 0x9e3779b9u)));
+	return float(h >> 8u) / 16777215.0;
 }
 
 float fire_noise3(vec3 x) {

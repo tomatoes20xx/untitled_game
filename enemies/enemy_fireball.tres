@@ -1,0 +1,13 @@
+[gd_resource type="Resource" script_class="FireballSpell" format=3]
+
+[ext_resource type="Script" path="res://spells/fire/fireball_spell.gd" id="1_spell"]
+
+[resource]
+script = ExtResource("1_spell")
+speed = 16.0
+id = &"enemy_fireball"
+display_name = "Fireball"
+description = "An enemy's fireball: a bit slower than the player's, so it can be dodged."
+element = &"fire"
+hand_style = 1
+icon_color = Color(1, 0.55, 0.12, 1)

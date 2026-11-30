@@ -8,11 +8,14 @@ extends SpellCast
 ## cooling, nozzle attachment). Each one is a heat source in ElementWorld
 ## (things near the flames warm up and catch fire), collides with the world
 ## (slides along surfaces), heats what it touches directly, nudges physics
-## props with its momentum, and scorches hard surfaces.
+## props with its momentum, and scorches hard surfaces. A water shield in
+## its way quenches it to steam (and its heat stops there), as does passing
+## close by one (the water cools the gas, like water-mist fire suppression).
 
 const PARCEL_MASS := 0.004        # kg of hot gas per parcel
 const CONTACT_HEAT := 1.6         # direct-contact heating vs. its radiated share
-const RAY_MASK := 1 | 8           # world, props
+const RAY_MASK := 1 | 2 | 4 | 8 | 16  # world, player, enemies, props, spells (water shields)
+const SHIELD_COOLING_REACH := 0.35  # m: hot gas this close to a water shield is quenched
 
 var _gpu: GPUParticles3D
 var _light: OmniLight3D
@@ -33,7 +36,7 @@ var _emitting := false
 var _spawn_acc := 0.0
 var _last_scorch := Vector3(1e9, 0, 0)
 var _scorch_cool := 0.0
-var _flammables := {}             # collider instance id -> Flammable or null
+var _receivers := {}              # collider instance id -> heat receiver child (Flammable, PlayerHeat) or null
 
 
 func begin() -> void:
@@ -46,6 +49,7 @@ func begin() -> void:
 		"follow_time": s.follow_time, "burn_frac": s.burn_frac,
 	}, 380, s.life_max, {"intensity": 1.35, "soot_opacity": 0.3, "flame_occlusion": 0.3})
 	_gpu.emitting = false
+	_gpu.layers = caster.vfx_layer()
 	add_child(_gpu)
 	_light = FireFx.make_light(1650.0, 0.0, 7.0)
 	add_child(_light)
@@ -79,7 +83,8 @@ func _physics_process(delta: float) -> void:
 	if _p.is_empty():
 		return
 	var space := get_world_3d().direct_space_state
-	var player := caster.player_body()
+	var friends := caster.friendly_rids()
+	var tag := caster.heat_tag()
 	var per_parcel_w := s.power_w / maxf(s.parcel_rate * (s.life_min + s.life_max) * 0.5, 1.0)
 	var i := 0
 	while i < _p.size():
@@ -95,10 +100,20 @@ func _physics_process(delta: float) -> void:
 		var from := _p[i] + follow * exp(-age / s.follow_time)
 		var to := from + v * delta
 		var q := PhysicsRayQueryParameters3D.create(from, to, RAY_MASK)
-		if player:
-			q.exclude = [player.get_rid()]
+		q.exclude = friends
 		var hit := space.intersect_ray(q)
 		var heat_frac := (t - ElementWorld.AMBIENT_K) / (s.flame_temp_k - ElementWorld.AMBIENT_K)
+		if hit and (hit.collider as Node).is_in_group(&"water_shield"):
+			# Quenched by the water: its heat goes into the sheet as steam.
+			var shield: WaterShield = (hit.collider as Node).get_meta(&"shield")
+			shield.absorb_fire(hit.position, per_parcel_w * heat_frac * 0.5, 0.6)
+			_remove(i)
+			continue
+		var near := ElementWorld.water_shield_near(to, SHIELD_COOLING_REACH) as WaterShield
+		if near and not near.is_friendly_to(caster):
+			near.absorb_fire(to, per_parcel_w * heat_frac * 0.5, 0.6)
+			_remove(i)
+			continue
 		if hit:
 			var n: Vector3 = hit.normal
 			var vn := v.dot(n)
@@ -110,14 +125,14 @@ func _physics_process(delta: float) -> void:
 				v -= n * vn
 			v *= 0.8
 			to = (hit.position as Vector3) + n * 0.03
-			var fl := _flammable_of(col)
-			if fl:
-				fl.absorb_heat(per_parcel_w * heat_frac * CONTACT_HEAT * delta, to)
-			elif heat_frac > 0.55 and _scorch_cool <= 0.0 and to.distance_to(_last_scorch) > 0.3:
+			var rec := _receiver_of(col)
+			if rec:
+				rec.absorb_heat(per_parcel_w * heat_frac * CONTACT_HEAT * delta, to)
+			elif not (col is CharacterBody3D) and heat_frac > 0.55 and _scorch_cool <= 0.0 and to.distance_to(_last_scorch) > 0.3:
 				FireFx.spawn_scorch(caster.world_root(), hit.position, n, randf_range(0.45, 0.75), 0.55)
 				_last_scorch = to
 				_scorch_cool = 0.12
-		ElementWorld.add_heat_source(to, 0.2 + age * 0.6, per_parcel_w * heat_frac)
+		ElementWorld.add_heat_source(to, 0.2 + age * 0.6, per_parcel_w * heat_frac, tag)
 		_p[i] = to
 		_v[i] = v
 		_age[i] = age
@@ -147,19 +162,20 @@ func _remove(i: int) -> void:
 	_life.remove_at(i)
 
 
-func _flammable_of(col: Object) -> Flammable:
+## The heat receiver (Flammable, PlayerHeat, ...) belonging to a collider.
+func _receiver_of(col: Object) -> Node:
 	if col == null:
 		return null
 	var id := col.get_instance_id()
-	if not _flammables.has(id):
-		var found: Flammable = null
+	if not _receivers.has(id):
+		var found: Node = null
 		if col is Node:
 			for c in (col as Node).get_children():
-				if c is Flammable:
+				if c.is_in_group(ElementWorld.RECEIVER_GROUP):
 					found = c
 					break
-		_flammables[id] = found
-	return _flammables[id]
+		_receivers[id] = found
+	return _receivers[id]
 
 
 ## One light that sits in the hottest part of the flames and flickers.

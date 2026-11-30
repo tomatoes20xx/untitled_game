@@ -1,0 +1,12 @@
+[gd_resource type="Resource" script_class="WaterShieldSpell" format=3]
+
+[ext_resource type="Script" path="res://spells/water/water_shield_spell.gd" id="1_spell"]
+
+[resource]
+script = ExtResource("1_spell")
+id = &"water_shield"
+display_name = "Water Shield"
+description = "Raise your palm and hold: a sheet of water that quenches fire."
+element = &"water"
+hand_style = 0
+icon_color = Color(0.45, 0.86, 1, 1)

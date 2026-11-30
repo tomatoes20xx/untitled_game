@@ -2,10 +2,14 @@
 
 [ext_resource type="Script" uid="uid://d4gqj6ew6snqg" path="res://player/player.gd" id="1_player"]
 [ext_resource type="Script" uid="uid://bji1lv8lwyka6" path="res://player/fp_hands.gd" id="2_hands"]
-[ext_resource type="Script" path="res://spells/spell_caster.gd" id="3_caster"]
-[ext_resource type="Script" path="res://spells/spell.gd" id="4_spell"]
+[ext_resource type="Script" uid="uid://co1sgvloudciw" path="res://spells/spell_caster.gd" id="3_caster"]
+[ext_resource type="Script" uid="uid://d2jf57tt817hn" path="res://spells/spell.gd" id="4_spell"]
 [ext_resource type="Resource" path="res://spells/fire/fireball.tres" id="5_fireball"]
 [ext_resource type="Resource" path="res://spells/fire/fire_spray.tres" id="6_spray"]
+[ext_resource type="Resource" path="res://spells/water/water_ball.tres" id="7_waterball"]
+[ext_resource type="Resource" path="res://spells/water/water_shield.tres" id="8_shield"]
+[ext_resource type="Script" uid="uid://ldk3ok6fc1ph" path="res://player/player_heat.gd" id="9_heat"]
+[ext_resource type="Script" uid="uid://cn8ukyfychvq8" path="res://combat/health.gd" id="10_health"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
 radius = 0.35
@@ -13,7 +17,7 @@ height = 1.8
 
 [node name="Player" type="CharacterBody3D" unique_id=1011199423]
 collision_layer = 2
-collision_mask = 9
+collision_mask = 13
 script = ExtResource("1_player")
 
 [node name="CollisionShape3D" type="CollisionShape3D" parent="." unique_id=1458877703]
@@ -24,6 +28,7 @@ shape = SubResource("CapsuleShape3D_body")
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.62, 0)
 
 [node name="Camera3D" type="Camera3D" parent="Head" unique_id=650877403]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0.011841059, -0.005288124, 0.0031909347)
 current = true
 near = 0.02
 
@@ -43,10 +48,20 @@ gizmo_extents = 0.05
 transform = Transform3D(0.9450447, 0.23191509, -0.23044755, -0.29817152, 0.3222532, -0.8984691, -0.13410607, 0.9178063, 0.37369412, 0.25841236, -0.1421653, -0.36)
 gizmo_extents = 0.05
 
-[node name="RightFlick" type="Marker3D" parent="Head/Camera3D/Hands"]
+[node name="RightFlick" type="Marker3D" parent="Head/Camera3D/Hands" unique_id=1248997331]
 transform = Transform3D(0.9463378, 0.2659793, 0.18357512, -0.15332223, 0.8695336, -0.46947157, -0.28449446, 0.41613254, 0.86365306, 0.19, -0.115, -0.34)
 gizmo_extents = 0.05
 
-[node name="SpellCaster" type="Node" parent="."]
+[node name="SpellCaster" type="Node" parent="." unique_id=907032329]
 script = ExtResource("3_caster")
-spells = Array[ExtResource("4_spell")]([ExtResource("5_fireball"), ExtResource("6_spray")])
+spells = Array[ExtResource("4_spell")]([ExtResource("5_fireball"), ExtResource("6_spray"), ExtResource("7_waterball"), ExtResource("8_shield")])
+
+[node name="PlayerHeat" type="Node3D" parent="." unique_id=1068320513]
+transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.25, 0)
+script = ExtResource("9_heat")
+max_hit = 20.0
+
+[node name="Health" type="Node" parent="." unique_id=1602889307]
+script = ExtResource("10_health")
+regen_delay = 4.0
+regen_rate = 8.0

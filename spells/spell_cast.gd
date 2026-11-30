@@ -1,15 +1,16 @@
 class_name SpellCast
 extends Node3D
 ## One cast of a spell by one hand: created when the cast button goes down,
-## told when it is released, and freed by the SpellCaster once
+## told when it is released, and freed by its caster once
 ## is_finished() (so its effects can fade out on their own). Lives in the
 ## level (world space), not on the player.
 ##
 ## Override: begin(), _cast_update(delta), on_flick(), is_finished().
-## Use caster.hand_point(side, kind), caster.aim_point(), caster.hand_blend(side).
+## Talk to the caster only through the Caster API (caster.gd), so the spell
+## works for the player and for hostile casters (enemies) alike.
 
 var spell: Spell
-var caster: SpellCaster
+var caster: Caster
 ## 1 = right hand, -1 = left hand.
 var side := 1.0
 ## True while the cast button is held.

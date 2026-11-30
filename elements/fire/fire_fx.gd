@@ -7,10 +7,12 @@ extends RefCounted
 
 const PARTICLE_SHADER := preload("res://elements/fire/fire_particles.gdshader")
 const RENDER_SHADER := preload("res://elements/fire/fire_render.gdshader")
-## Render layers (bit values): 1 world, 2 vfx, 3 first-person hands, 4 props.
+## Render layers (bit values): 1 world, 2 vfx, 3 first-person hands, 4 props,
+## 5 the player's own spell particles (pass through the player's own shield).
 const LAYER_WORLD := 1
 const LAYER_VFX := 2
 const LAYER_PROPS := 8
+const LAYER_FRIENDLY_VFX := 16
 const MAX_SCORCH := 64
 
 static var _scorch_tex: Texture2D

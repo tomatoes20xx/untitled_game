@@ -4,8 +4,12 @@ extends RigidBody3D
 ## flies on a shallow arc (its hot gas gives it lift, so it feels only part
 ## of gravity), lights up what it passes, heats it, and bursts (FireBurst) on
 ## the first thing it touches or when its flight time runs out.
+## Water stops it: hitting a water shield or meeting a water ball quenches it
+## into a puff of steam - no blast, no heat.
 
 var spell: FireballSpell
+var caster: Caster
+var _tag := 0                    # the caster's heat tag (kept: the caster may die)
 var _age := 0.0
 var _done := false
 var _prev := Vector3.ZERO
@@ -17,20 +21,23 @@ var _light: OmniLight3D
 const CORE_SHADER := preload("res://elements/fire/fireball_core.gdshader")
 
 
-static func launch(parent: Node, pos: Vector3, velocity: Vector3, s: FireballSpell,
-		ignore: CollisionObject3D = null) -> Fireball:
+static func launch(parent: Node, pos: Vector3, velocity: Vector3, s: FireballSpell, c: Caster) -> Fireball:
 	var b := Fireball.new()
 	b.spell = s
+	b.caster = c
+	b._tag = c.heat_tag()
 	parent.add_child(b)
 	b.global_position = pos
 	b.linear_velocity = velocity
 	b._prev = pos
-	if ignore:
-		b.add_collision_exception_with(ignore)
+	for f in c.friendly_bodies():
+		if is_instance_valid(f):
+			b.add_collision_exception_with(f)
 	return b
 
 
 func _ready() -> void:
+	add_to_group(&"fireball")
 	mass = 0.4
 	gravity_scale = spell.gravity_scale
 	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
@@ -38,8 +45,8 @@ func _ready() -> void:
 	continuous_cd = true
 	contact_monitor = true
 	max_contacts_reported = 4
-	collision_layer = 16           # spells
-	collision_mask = 1 | 8         # world, props
+	collision_layer = 16                 # spells
+	collision_mask = 1 | 2 | 4 | 8 | 16  # world, player, enemies, props, spells (water)
 	var shape := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
 	sphere.radius = spell.radius * 0.8
@@ -56,7 +63,7 @@ func _ready() -> void:
 	mat.shader = CORE_SHADER
 	mesh.material = mat
 	_core.mesh = mesh
-	_core.layers = FireFx.LAYER_VFX
+	_core.layers = caster.vfx_layer()
 	_core.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	add_child(_core)
 
@@ -67,13 +74,14 @@ func _ready() -> void:
 		"turbulence": 2.0, "t_start": 1800.0, "cool_time": 0.22, "burn_frac": 0.25, "life_min": 0.2, "life_max": 0.45,
 		"size_start": r * 1.4, "size_end": r * 2.6, "stretch_max": 0.6,
 	}, 160, 0.45, {"intensity": 3.0, "soot_opacity": 0.3})
+	_flames.layers = caster.vfx_layer()
 	add_child(_flames)
 	_flames.emitting = true
 	_light = FireFx.make_light(1800.0, 3.2, 8.0)
 	add_child(_light)
 
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	if _done:
 		return
 	var p := global_position
@@ -88,7 +96,7 @@ func _physics_process(delta: float) -> void:
 	if _done:
 		return
 	_age += delta
-	ElementWorld.add_heat_source(global_position, spell.radius * 2.0, 120000.0)
+	ElementWorld.add_heat_source(global_position, spell.radius * 2.0, 120000.0, _tag)
 	if _age > spell.max_flight_time:
 		_explode(global_position, Vector3.UP)
 
@@ -96,17 +104,41 @@ func _physics_process(delta: float) -> void:
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
 	if _done or state.get_contact_count() == 0:
 		return
+	_done = true
 	var pos := state.get_contact_local_position(0)
 	var n := state.get_contact_local_normal(0)
-	_explode.call_deferred(pos, n)
+	var hit := state.get_contact_collider_object(0)
+	if hit is Node and (hit as Node).is_in_group(&"water_shield"):
+		_hit_shield.call_deferred(pos, (hit as Node).get_meta(&"shield"))
+	elif hit is WaterBall:
+		(hit as WaterBall).hit_by_fire()
+		quench.call_deferred()
+	else:
+		_explode.call_deferred(pos, n)
+
+
+## Put out by water: a puff of steam, no blast.
+func quench() -> void:
 	_done = true
+	WaterFx.spawn_steam(get_parent(), global_position, 1.0)
+	_finish()
+
+
+func _hit_shield(pos: Vector3, shield: WaterShield) -> void:
+	shield.quench_burst(pos, 1.0)
+	_done = true
+	_finish()
 
 
 func _explode(pos: Vector3, normal: Vector3) -> void:
 	_done = true
 	FireBurst.spawn(get_parent(), pos + normal * 0.05, normal, spell.blast_energy_j, spell.blast_impulse,
-		spell.blast_radius, spell.patch_time)
-	# Let the trail finish, then go.
+		spell.blast_radius, spell.patch_time, _tag)
+	_finish()
+
+
+## Let the trail finish, then go.
+func _finish() -> void:
 	_core.visible = false
 	_light.visible = false
 	_flames.emitting = false
