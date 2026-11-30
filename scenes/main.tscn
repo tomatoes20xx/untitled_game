@@ -183,14 +183,17 @@ leash = 0.4
 
 [node name="Enemy3" parent="Enemies" instance=ExtResource("6_enemy")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -14, 0, -14)
+size = 1.5
 leash = 5.0
 
 [node name="Enemy4" parent="Enemies" instance=ExtResource("6_enemy")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 14, 0, 6)
+size = 0.7
 leash = 5.0
 
 [node name="Enemy5" parent="Enemies" instance=ExtResource("6_enemy")]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, -12, 0, 4)
+size = 0.7
 leash = 5.0
 
 [node name="Player" parent="." unique_id=1600242936 instance=ExtResource("1_player")]

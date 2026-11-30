@@ -1,5 +1,5 @@
 class_name WaterBall
-extends RigidBody3D
+extends Projectile
 ## A ball of water held together until it hits something. A real physics
 ## body with the mass of its water (a 10 cm-radius ball is ~4 kg), so when
 ## it hits a prop the physics engine hands over its momentum and shoves it.
@@ -9,14 +9,13 @@ extends RigidBody3D
 ## A fireball it meets is quenched.
 ## Hitting a living thing (Health) hurts it by the ball's momentum and
 ## knocks it back (an enemy's cast is interrupted).
+## Wind hardly moves it (it is heavy), but a whirlwind can catch it and
+## throw it back (Projectile).
 
 ## HP of damage per N*s of momentum a hit carries (a full-speed ball ~14).
 const IMPACT_DAMAGE_PER_NS := 0.2
 
 var spell: WaterBallSpell
-var caster: Caster
-var _age := 0.0
-var _done := false
 var _prev := Vector3.ZERO
 var _vel := Vector3.ZERO          # velocity before this tick's contacts
 var _blob: MeshInstance3D
@@ -27,6 +26,7 @@ static func launch(parent: Node, pos: Vector3, velocity: Vector3, s: WaterBallSp
 	var b := WaterBall.new()
 	b.spell = s
 	b.caster = c
+	b.heat_tag = c.heat_tag()
 	parent.add_child(b)
 	b.global_position = pos
 	b.linear_velocity = velocity
@@ -39,6 +39,7 @@ static func launch(parent: Node, pos: Vector3, velocity: Vector3, s: WaterBallSp
 
 func _ready() -> void:
 	add_to_group(&"water_ball")
+	add_to_group(&"projectile")
 	mass = spell.water_kg()
 	gravity_scale = spell.gravity_scale
 	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
@@ -50,8 +51,8 @@ func _ready() -> void:
 	pm.bounce = 0.0
 	pm.friction = 0.6
 	physics_material_override = pm
-	collision_layer = 16                 # spells
-	collision_mask = 1 | 2 | 4 | 8 | 16  # world, player, enemies, props, spells (fireballs, shields)
+	collision_layer = LAYER              # spells
+	collision_mask = MASK                # world, player, enemies, props, spells (fireballs, shields)
 	var shape := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
 	sphere.radius = spell.radius
@@ -82,7 +83,7 @@ func _process(_delta: float) -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if _done:
+	if _done or caught:
 		return
 	_age += delta
 	_vel = linear_velocity
@@ -91,11 +92,16 @@ func _physics_process(delta: float) -> void:
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
-	if _done or state.get_contact_count() == 0:
+	if _done or caught or state.get_contact_count() == 0:
 		return
 	_done = true
 	_splash.call_deferred(state.get_contact_local_position(0), state.get_contact_local_normal(0),
 		state.get_contact_collider_object(0))
+
+
+func _on_claimed() -> void:
+	if _trail:
+		_trail.layers = caster.vfx_layer()
 
 
 ## Called by a fireball that runs into this ball.
@@ -116,7 +122,7 @@ func _splash(pos: Vector3, normal: Vector3, hit: Object) -> void:
 		var momentum := _vel * kg
 		hp.damage(momentum.length() * IMPACT_DAMAGE_PER_NS, &"impact", pos)
 		if hit.has_method(&"knockback"):
-			hit.knockback(momentum, caster.heat_tag())
+			hit.knockback(momentum, heat_tag)
 	if hit is StaticBody3D and (hit as Node).is_in_group(&"water_shield"):
 		var shield: WaterShield = (hit as Node).get_meta(&"shield")
 		shield.impact(pos, 1.0)          # the water joins the sheet

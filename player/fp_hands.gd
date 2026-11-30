@@ -55,6 +55,10 @@ enum CastStyle { PALM, FLICK }
 @export var left_cast_style: CastStyle = CastStyle.PALM
 ## Seconds per flick (gather, snap, settle).
 @export var flick_period := 0.62
+## Seconds from pressing cast to the first snap (how fast a click throws).
+## Clicking again while the last flick is still settling keeps its rhythm,
+## so clicking never throws faster than holding.
+@export var first_flick_delay := 0.09
 ## How hard the flick snaps the hand forward (1 = default).
 @export var flick_strength := 1.0
 
@@ -132,6 +136,9 @@ var _flick := {1.0: 0.0, -1.0: 0.0}      # blend into the flick stance
 var _flick_t := {1.0: 0.0, -1.0: 0.0}    # flick clock (s)
 var _flick_on := {1.0: false, -1.0: false}
 var _flick_wind := {1.0: 0.0, -1.0: 0.0}
+var _flick_press := {1.0: -1e9, -1.0: -1e9}   # _t when the hand last started flicking
+var _last_snap := {1.0: -1e9, -1.0: -1e9}     # _t of its last snap
+var _snap_clock := {1.0: 0.0, -1.0: 0.0}      # its flick clock at that snap
 var _cast_input := {1.0: false, -1.0: false}
 
 var _t := 0.0
@@ -142,6 +149,8 @@ var _sway := Vector2.ZERO
 var _sway_target := Vector2.ZERO
 var _kick := 0.0
 var _kick_vel := 0.0
+var _push := {1.0: 0.0, -1.0: 0.0}       # per-hand forward shove (throwing off the palm)
+var _push_vel := {1.0: 0.0, -1.0: 0.0}
 
 
 func _ready() -> void:
@@ -229,6 +238,11 @@ func on_land(fall_speed: float) -> void:
 	_kick_vel -= clampf(fall_speed, 0.0, 12.0) * 0.09
 
 
+## One hand shoves forward and springs back (throwing something off the palm).
+func push_kick(side: float, strength := 1.0) -> void:
+	_push_vel[side] += 5.0 * strength
+
+
 # --- Animation -------------------------------------------------------------
 
 func _process(delta: float) -> void:
@@ -278,6 +292,10 @@ func _process(delta: float) -> void:
 		_flick_wind[side] = fl["wind"]
 		pos_off += (fl["pos"] as Vector3) * cf
 		rot_off += (fl["rot"] as Vector3) * cf
+		_push_vel[side] += (-_push[side] * 150.0 - _push_vel[side] * 15.0) * delta
+		_push[side] += _push_vel[side] * delta
+		pos_off += Vector3(0.0, 0.01, -0.22) * _push[side]
+		rot_off.x -= 25.0 * _push[side]
 		_place_hand(side, cp, cf, both, pos_off, rot_off)
 
 		var wrist := lerpf(wrist_droop_deg + sin(_t * 1.1 + side) * 1.5 + _air_blend * 6.0, raised_wrist_deg, cp)
@@ -293,6 +311,7 @@ func _update_cast_blends(side: float, want_palm: bool, want_flick: bool, delta: 
 	if want_flick and not _flick_on[side]:
 		_flick_on[side] = true
 		_flick_t[side] = _flick_start_time(side)
+		_flick_press[side] = _t
 	elif not want_flick:
 		_flick_on[side] = false
 	if _flick[side] > 0.001:
@@ -302,16 +321,28 @@ func _update_cast_blends(side: float, want_palm: bool, want_flick: bool, delta: 
 			var u0 := fposmod(before, flick_period) / flick_period
 			var u1 := fposmod(before + delta, flick_period) / flick_period
 			if (u0 < FLICK_FIRE_AT and u1 >= FLICK_FIRE_AT) or (u1 < u0 and u1 >= FLICK_FIRE_AT):
+				_last_snap[side] = _t
+				_snap_clock[side] = before + delta
 				flicked.emit(side)
 
 
-## Where a hand's flick clock starts: a little into the gather so the first
-## snap comes quickly; half a cycle off the other hand if it is already
-## flicking, so the two hands alternate.
+## Where a hand's flick clock starts when it begins flicking:
+## - its last flick is still settling: carry on in that rhythm, so clicking
+##   again throws no faster than holding;
+## - the other hand began flicking together with it and hasn't snapped yet:
+##   half a cycle behind it, so the two hands alternate;
+## - otherwise just before the snap, so a click throws after first_flick_delay.
 func _flick_start_time(side: float) -> float:
-	if _flick_on[-side]:
-		return _flick_t[-side] + flick_period * 0.5
-	return flick_period * 0.2
+	var snap_at := FLICK_FIRE_AT * flick_period
+	var since: float = _t - _last_snap[side]
+	if since < flick_period - first_flick_delay:
+		return _snap_clock[side] + since
+	if _flick_on[-side] and _last_snap[-side] < _flick_press[-side]:
+		var alt: float = _flick_t[-side] + flick_period * 0.5
+		var wait := fposmod(snap_at - alt, flick_period)
+		if wait >= first_flick_delay and wait <= first_flick_delay + flick_period * 0.55:
+			return alt
+	return snap_at - first_flick_delay
 
 
 ## The flick at time `time`: finger angles, wrist bend, and hand offsets

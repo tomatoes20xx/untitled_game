@@ -1,22 +1,26 @@
 class_name Fireball
-extends RigidBody3D
+extends Projectile
 ## A ball of burning fuel thrown by the Fireball spell. A real physics body:
 ## flies on a shallow arc (its hot gas gives it lift, so it feels only part
 ## of gravity), lights up what it passes, heats it, and bursts (FireBurst) on
 ## the first thing it touches or when its flight time runs out.
 ## Water stops it: hitting a water shield or meeting a water ball quenches it
 ## into a puff of steam - no blast, no heat.
+## Wind: it is light, so a gust blows it about; a whirlwind can catch it and
+## throw it back (Projectile). While a whirlwind holds it, it is squeezed
+## small (it spins right in front of the caster's eyes) and swells back
+## once thrown.
 
 var spell: FireballSpell
-var caster: Caster
-var _tag := 0                    # the caster's heat tag (kept: the caster may die)
-var _age := 0.0
-var _done := false
 var _prev := Vector3.ZERO
 var _seed := randf() * 40.0
 var _core: MeshInstance3D
 var _flames: GPUParticles3D
 var _light: OmniLight3D
+var _squeeze := 1.0              # visual size: SQUEEZED while a whirlwind holds it
+var _shown_squeeze := 1.0
+
+const SQUEEZED := 0.35
 
 const CORE_SHADER := preload("res://elements/fire/fireball_core.gdshader")
 
@@ -25,7 +29,7 @@ static func launch(parent: Node, pos: Vector3, velocity: Vector3, s: FireballSpe
 	var b := Fireball.new()
 	b.spell = s
 	b.caster = c
-	b._tag = c.heat_tag()
+	b.heat_tag = c.heat_tag()
 	parent.add_child(b)
 	b.global_position = pos
 	b.linear_velocity = velocity
@@ -38,6 +42,7 @@ static func launch(parent: Node, pos: Vector3, velocity: Vector3, s: FireballSpe
 
 func _ready() -> void:
 	add_to_group(&"fireball")
+	add_to_group(&"projectile")
 	mass = 0.4
 	gravity_scale = spell.gravity_scale
 	linear_damp_mode = RigidBody3D.DAMP_MODE_REPLACE
@@ -45,8 +50,8 @@ func _ready() -> void:
 	continuous_cd = true
 	contact_monitor = true
 	max_contacts_reported = 4
-	collision_layer = 16                 # spells
-	collision_mask = 1 | 2 | 4 | 8 | 16  # world, player, enemies, props, spells (water)
+	collision_layer = LAYER              # spells
+	collision_mask = MASK                # world, player, enemies, props, spells (water)
 	var shape := CollisionShape3D.new()
 	var sphere := SphereShape3D.new()
 	sphere.radius = spell.radius * 0.8
@@ -81,28 +86,42 @@ func _ready() -> void:
 	add_child(_light)
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if _done:
 		return
 	var p := global_position
 	FireFx.move_emitter(_flames, p, _prev)
 	_prev = p
 	_light.global_position = p
-	_light.light_energy = 3.2 * FireFx.flicker(_age * 1.3, _seed)
-	_core.global_basis = Basis()   # don't tumble with the physics body
+	_squeeze = move_toward(_squeeze, SQUEEZED if caught else 1.0, delta * (10.0 if caught else 2.2))
+	if _squeeze != _shown_squeeze:
+		_shown_squeeze = _squeeze
+		var r := spell.radius * _squeeze
+		FireFx.set_sim(_flames, &"size_start", r * 1.4)
+		FireFx.set_sim(_flames, &"size_end", r * 2.6)
+		FireFx.set_sim(_flames, &"emit_extents", Vector3(r * 0.8, 0, 0))
+		# Squeezed: a shorter, thinner trail of flame (it whirls close to the eyes).
+		var k := inverse_lerp(SQUEEZED, 1.0, _squeeze)
+		FireFx.set_sim(_flames, &"life_min", lerpf(0.1, 0.2, k))
+		FireFx.set_sim(_flames, &"life_max", lerpf(0.2, 0.45, k))
+		_flames.amount_ratio = lerpf(0.4, 1.0, k)
+	_light.light_energy = 3.2 * FireFx.flicker(_age * 1.3, _seed) * (0.4 + 0.6 * _squeeze)
+	_core.global_basis = Basis().scaled(Vector3.ONE * _squeeze)   # don't tumble with the physics body
 
 
 func _physics_process(delta: float) -> void:
 	if _done:
 		return
+	ElementWorld.add_heat_source(global_position, spell.radius * 2.0, 120000.0, heat_tag)
+	if caught:
+		return
 	_age += delta
-	ElementWorld.add_heat_source(global_position, spell.radius * 2.0, 120000.0, _tag)
 	if _age > spell.max_flight_time:
 		_explode(global_position, Vector3.UP)
 
 
 func _integrate_forces(state: PhysicsDirectBodyState3D) -> void:
-	if _done or state.get_contact_count() == 0:
+	if _done or caught or state.get_contact_count() == 0:
 		return
 	_done = true
 	var pos := state.get_contact_local_position(0)
@@ -133,8 +152,14 @@ func _hit_shield(pos: Vector3, shield: WaterShield) -> void:
 func _explode(pos: Vector3, normal: Vector3) -> void:
 	_done = true
 	FireBurst.spawn(get_parent(), pos + normal * 0.05, normal, spell.blast_energy_j, spell.blast_impulse,
-		spell.blast_radius, spell.patch_time, _tag)
+		spell.blast_radius, spell.patch_time, heat_tag)
 	_finish()
+
+
+func _on_claimed() -> void:
+	if _core:
+		_core.layers = caster.vfx_layer()
+		_flames.layers = caster.vfx_layer()
 
 
 ## Let the trail finish, then go.

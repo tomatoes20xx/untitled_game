@@ -10,6 +10,8 @@
 [ext_resource type="Resource" path="res://spells/water/water_shield.tres" id="8_shield"]
 [ext_resource type="Script" uid="uid://ldk3ok6fc1ph" path="res://player/player_heat.gd" id="9_heat"]
 [ext_resource type="Script" uid="uid://cn8ukyfychvq8" path="res://combat/health.gd" id="10_health"]
+[ext_resource type="Resource" path="res://spells/wind/wind_gust.tres" id="11_gust"]
+[ext_resource type="Resource" path="res://spells/wind/wind_deflect.tres" id="12_deflect"]
 
 [sub_resource type="CapsuleShape3D" id="CapsuleShape3D_body"]
 radius = 0.35
@@ -54,7 +56,7 @@ gizmo_extents = 0.05
 
 [node name="SpellCaster" type="Node" parent="." unique_id=907032329]
 script = ExtResource("3_caster")
-spells = Array[ExtResource("4_spell")]([ExtResource("5_fireball"), ExtResource("6_spray"), ExtResource("7_waterball"), ExtResource("8_shield")])
+spells = Array[ExtResource("4_spell")]([ExtResource("5_fireball"), ExtResource("6_spray"), ExtResource("7_waterball"), ExtResource("8_shield"), ExtResource("11_gust"), ExtResource("12_deflect")])
 
 [node name="PlayerHeat" type="Node3D" parent="." unique_id=1068320513]
 transform = Transform3D(1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 1.25, 0)

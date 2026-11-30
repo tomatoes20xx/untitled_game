@@ -23,6 +23,18 @@ func body_position() -> Vector3:
 	return enemy.global_position
 
 
+func target_point() -> Vector3:
+	return enemy.chest()
+
+
+func body_velocity() -> Vector3:
+	return enemy.velocity
+
+
+func is_alive() -> bool:
+	return is_instance_valid(enemy) and not enemy.dead
+
+
 func hand_point(_side: float, _kind: StringName) -> Transform3D:
 	return enemy.muzzle_transform()
 

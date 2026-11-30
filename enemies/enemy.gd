@@ -12,7 +12,16 @@ extends CharacterBody3D
 ## Health: the player's fire hurts it (BodyHeat: blasts, flames, radiant
 ## heat; it smoulders while burnt), water balls hit it and knock it back,
 ## which also breaks its charge. At 0 HP it collapses and is gone a few
-## seconds later. Enemies are one team: their fireballs pass through each
+## seconds later.
+##
+## SIZE scales the whole body: its mass goes with the volume (size^3), the
+## area the wind catches with size^2. Wind (ElementWorld air jets ->
+## apply_wind) has to beat its grip (grip x its weight) before it moves at
+## all; then it is off its feet - it can't walk or cast, slides with
+## friction or flies - until it slows down again. So a gust bowls a small
+## one over from far away, shoves a person-sized one up close and barely
+## budges a big one. Slamming into a wall or the ground hard while blown
+## about hurts. Enemies are one team: their fireballs pass through each
 ## other and never burn each other.
 ## Enemy.active switches every enemy's attacks (T in game).
 
@@ -21,6 +30,8 @@ signal defeated
 static var active := true
 
 @export var max_hp := 100.0
+## Body size: 1 = person-sized (1.8 m), 0.7 = a small one, 1.5 = a brute.
+@export_range(0.4, 2.5, 0.05) var size := 1.0
 @export var spell: Spell = preload("res://enemies/enemy_fireball.tres")
 ## Seconds between throws (randomised +-25 %).
 @export var interval := 5.0
@@ -32,8 +43,11 @@ static var active := true
 @export var move_speed := 2.4
 ## How far (m) it roams from where it was placed (0 = holds its spot).
 @export var leash := 5.0
-## Mass (kg) for knockback: what a water ball's momentum shoves.
+## Mass (kg) at size 1 (scales with size^3): what wind and blows have to move.
 @export var knockback_mass := 35.0
+## Friction of its feet: wind has to push harder than grip x its weight
+## to move it.
+@export var grip := 0.5
 @export var robe_color := Color(0.22, 0.15, 0.16)
 @export var eye_color := Color(1.0, 0.45, 0.1)
 
@@ -44,6 +58,14 @@ const MUZZLE := Vector3(0.36, 1.3, -0.44)
 const BAR_HEIGHT := 2.2
 ## Seconds it keeps fighting after losing sight of the player.
 const MEMORY := 3.0
+## Hitting something faster than this (m/s) while blown about hurts:
+## SLAM_HP_PER_MS HP for every m/s above it.
+const SLAM_SAFE_SPEED := 5.0
+const SLAM_HP_PER_MS := 4.0
+## Strong wind also lifts a body a little (share of the force beyond its grip).
+const WIND_LIFT := 0.2
+## Falling this far below the level kills it.
+const KILL_Y := -30.0
 
 var health: Health
 var heat: BodyHeat
@@ -52,6 +74,8 @@ var caster: EnemyCaster
 var charge := 0.0
 var cast_blend := 1.0
 var dead := false
+## kg (knockback_mass * size^3).
+var mass := 35.0
 
 var _cast: SpellCast
 var _ending: Array[SpellCast] = []
@@ -71,6 +95,8 @@ var _stagger := 0.0
 var _flash := 0.0
 var _lag := 1.0
 var _t := randf() * 10.0
+var _wind := Vector3.ZERO       # wind force gathered for this tick (N)
+var _blown := 0.0               # > 0: off its feet (s left once it slows down)
 var _gravity: float = ProjectSettings.get_setting("physics/3d/default_gravity")
 
 var _visual: Node3D
@@ -95,6 +121,7 @@ func _ready() -> void:
 	_yaw = global_rotation.y
 	rotation = Vector3.ZERO             # the body stays upright; the visual turns
 	_wander = _home
+	mass = knockback_mass * size * size * size
 	health = Health.new()
 	health.name = "Health"
 	health.max_hp = max_hp
@@ -107,7 +134,8 @@ func _ready() -> void:
 	add_child(caster)
 	heat = BodyHeat.new()
 	heat.name = "Heat"
-	heat.position = Vector3(0, CHEST, 0)
+	heat.position = Vector3(0, CHEST * size, 0)
+	heat.area *= size * size
 	heat.hit_energy = 30000.0         # flames hurt it faster than they hurt the player
 	add_child(heat)
 	_build()
@@ -119,15 +147,16 @@ func _ready() -> void:
 func _build() -> void:
 	var shape := CollisionShape3D.new()
 	var cap := CapsuleShape3D.new()
-	cap.radius = RADIUS
-	cap.height = HEIGHT
+	cap.radius = RADIUS * size
+	cap.height = HEIGHT * size
 	shape.shape = cap
-	shape.position.y = HEIGHT * 0.5
+	shape.position.y = HEIGHT * size * 0.5
 	add_child(shape)
 
 	_visual = Node3D.new()
 	_visual.name = "Visual"
 	add_child(_visual)
+	_visual.scale = Vector3.ONE * size
 	_visual.rotation.y = _yaw
 	_robe_mat = StandardMaterial3D.new()
 	_robe_mat.albedo_color = robe_color
@@ -201,19 +230,19 @@ func _build() -> void:
 	_bar.mesh = quad
 	_bar.layers = FireFx.LAYER_VFX
 	_bar.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	_bar.position.y = BAR_HEIGHT
+	_bar.position.y = BAR_HEIGHT * size
 	add_child(_bar)
 
 	# Flames on the robe while it is burnt.
 	_flames = FireFx.make_flames({
-		"emit_shape": 1, "emit_extents": Vector3(0.3, 0, 0), "emit_dir": Vector3.UP, "speed": 0.5,
+		"emit_shape": 1, "emit_extents": Vector3(0.3 * size, 0, 0), "emit_dir": Vector3.UP, "speed": 0.5,
 		"speed_random": 0.5, "cone_deg": 25.0, "drag_length": 1.5, "buoyancy": 1.0, "turbulence": 2.5,
 		"t_start": 1500.0, "cool_time": 0.3, "burn_frac": 0.35, "life_min": 0.3, "life_max": 0.6,
-		"size_start": 0.16, "size_end": 0.42,
+		"size_start": 0.16 * size, "size_end": 0.42 * size,
 	}, 70, 0.6, {"intensity": 2.2, "soot_opacity": 0.3})
 	_flames.emitting = false
 	add_child(_flames)
-	_flames_prev = global_position + Vector3.UP * 1.0
+	_flames_prev = global_position + Vector3.UP * size
 
 
 func _part(mesh: PrimitiveMesh, mat: Material, pos: Vector3, b := Basis(), shadow := true) -> MeshInstance3D:
@@ -252,6 +281,11 @@ func aim_target() -> Vector3:
 	return _target
 
 
+## Where to aim to hit it.
+func chest() -> Vector3:
+	return global_position + Vector3(0, CHEST * size, 0)
+
+
 # --- Damage --------------------------------------------------------------------------
 
 ## A shove (N*s) - a water ball, a blast. `tag` is the heat tag of whoever
@@ -259,13 +293,23 @@ func aim_target() -> Vector3:
 func knockback(impulse: Vector3, tag := 0) -> void:
 	if dead or tag == EnemyCaster.TEAM_TAG:
 		return
-	var dv := impulse / knockback_mass
+	var dv := impulse / mass
 	dv.y = maxf(dv.y, 0.0) + dv.length() * 0.2
 	velocity += dv
 	_stagger = 0.5
 	if charge > 0.0:
 		_timer = charge_time + 0.6
 		charge = 0.0
+
+
+## Wind on the body this tick (N), from ElementWorld. Used in _physics_process.
+func apply_wind(force: Vector3) -> void:
+	_wind += force
+
+
+## True while the wind has it off its feet.
+func is_blown() -> bool:
+	return _blown > 0.0
 
 
 func _on_damaged(amount: float, _kind: StringName, _from: Vector3) -> void:
@@ -290,9 +334,9 @@ func _die() -> void:
 	var tw := create_tween()
 	tw.set_parallel(true)
 	tw.tween_property(_visual, "rotation:x", deg_to_rad(86.0), 0.75).set_trans(Tween.TRANS_QUAD).set_ease(Tween.EASE_IN)
-	tw.tween_property(_visual, "position:y", 0.3, 0.75)
+	tw.tween_property(_visual, "position:y", 0.3 * size, 0.75)
 	tw.chain().tween_interval(2.5)
-	tw.chain().tween_property(_visual, "position:y", -0.6, 1.5)
+	tw.chain().tween_property(_visual, "position:y", -0.6 * size, 1.5)
 	tw.chain().tween_callback(queue_free)
 
 
@@ -308,21 +352,72 @@ func _exit_tree() -> void:
 
 func _physics_process(delta: float) -> void:
 	_stagger = maxf(_stagger - delta, 0.0)
-	if not is_on_floor():
+	var on_floor := is_on_floor()
+	if not on_floor:
 		velocity.y -= _gravity * delta
 	var want := Vector3.ZERO
 	if not dead:
 		_update_target()
 		_unseen_t = 0.0 if _sees else _unseen_t + delta
 		want = _steer(delta)
-	var speed := move_speed * (0.35 if charge > 0.05 else 1.0)
-	var k := 1.0 - exp(-(1.5 if _stagger > 0.0 or dead else 7.0) * delta)
-	velocity.x = lerpf(velocity.x, want.x * speed, k)
-	velocity.z = lerpf(velocity.z, want.z * speed, k)
+	_feel_wind(on_floor, delta)
+	if _blown > 0.0:
+		# Off its feet: only the wind, its weight and sliding friction move it.
+		var hv := Vector3(velocity.x, 0.0, velocity.z)
+		if on_floor and hv.length() > 0.0:
+			velocity -= hv.normalized() * minf(hv.length(), grip * _gravity * delta)
+	else:
+		var speed := move_speed * (0.35 if charge > 0.05 else 1.0)
+		var k := 1.0 - exp(-(1.5 if _stagger > 0.0 or dead else 7.0) * delta)
+		velocity.x = lerpf(velocity.x, want.x * speed, k)
+		velocity.z = lerpf(velocity.z, want.z * speed, k)
+	var before := velocity
 	move_and_slide()
+	if _blown > 0.0 and not dead:
+		_check_slam(before)
 	if is_on_wall():
 		_strafe = -_strafe
 	_visual.rotation.y = _yaw
+	if global_position.y < KILL_Y and not dead:
+		health.damage(health.hp + 1.0, &"fall", global_position)
+
+
+## Wind gathered this tick. While it can't beat the grip of its feet (its
+## weight x grip) the body stands its ground; once it does, the body is off
+## its feet - the full force (and a little lift) moves it - until it has
+## slowed down below a walk.
+func _feel_wind(on_floor: bool, delta: float) -> void:
+	var f := _wind
+	_wind = Vector3.ZERO
+	var fh := Vector3(f.x, 0.0, f.z)
+	var hold := grip * mass * _gravity if on_floor else 0.0
+	if fh.length() > maxf(hold, 1.0):
+		if _blown <= 0.0 and charge > 0.0:
+			_timer = charge_time + 0.6     # knocked out of its cast
+			charge = 0.0
+		_blown = 0.3
+		velocity += f / mass * delta
+		velocity.y += WIND_LIFT * (fh.length() - hold) / mass * delta
+	elif _blown > 0.0:
+		velocity += f / mass * delta
+		var hv := Vector3(velocity.x, 0.0, velocity.z)
+		if on_floor and hv.length() < move_speed * 0.8:
+			_blown = maxf(_blown - delta, 0.0)
+
+
+## Hitting a wall or the ground hard while blown about hurts.
+func _check_slam(before: Vector3) -> void:
+	var worst := 0.0
+	var at := global_position
+	for i in get_slide_collision_count():
+		var c := get_slide_collision(i)
+		var vn := -before.dot(c.get_normal())
+		if vn > worst:
+			worst = vn
+			at = c.get_position()
+	if worst > SLAM_SAFE_SPEED:
+		health.damage((worst - SLAM_SAFE_SPEED) * SLAM_HP_PER_MS, &"impact", at)
+		_stagger = 0.4
 
 
 func _engaged() -> bool:
@@ -430,7 +525,7 @@ func _think_cast(delta: float) -> void:
 		_timer = maxf(_timer, charge_time + randf_range(0.3, 0.9))
 		return
 	_start_cast()       # fire burns at the orb while it fights
-	if not _sees:
+	if not _sees or _blown > 0.0:
 		charge = move_toward(charge, 0.0, delta * 3.0)
 		_timer = maxf(_timer, charge_time + 0.3)
 		return
@@ -474,7 +569,7 @@ func _update_looks(delta: float) -> void:
 	_lag = move_toward(_lag, f, delta * 0.45) if _lag > f else f
 	_bar_mat.set_shader_parameter(&"fill", f)
 	_bar_mat.set_shader_parameter(&"lag", _lag)
-	var chest := global_position + Vector3.UP * 1.0
+	var chest := global_position + Vector3.UP * size
 	_flames.emitting = heat.burn > 0.3
 	_flames.amount_ratio = clampf(heat.burn, 0.15, 1.0)
 	FireFx.move_emitter(_flames, chest, _flames_prev)

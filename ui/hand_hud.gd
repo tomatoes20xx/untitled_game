@@ -2,20 +2,29 @@ extends CanvasLayer
 ## Hand HUD: one panel per hand (left hand bottom-left, right hand
 ## bottom-right) and a crosshair. Each panel names the hand and the spell it
 ## holds, with a socket on its right side showing that spell (empty socket =
-## no spell). The socket ring lights up while that hand is casting.
-## Q / E switch the left / right hand's spell; clicking a panel cycles it too
-## (left click = next, right click = previous).
+## no spell). The socket ring lights up while that hand is casting. A small
+## orb next to it is the spell a tap of the hand's key (Q / E) swaps back to.
+## Switching itself lives in SpellCaster; this draws it: the hand's spell
+## wheel while Q / E is held (ui/spell_wheel.gd) and, after a number key,
+## the armed spell under the crosshair with which click puts it in which hand.
+## Clicking a panel (free mouse) cycles that hand (left click = next, right
+## click = previous).
 ## Also: the player's health bar (bottom centre), a burn flash at the screen
 ## edges when fire gets to the player (PlayerHeat), a red flash when they
 ## get hurt (pulsing while health is low), a status line (enemies left,
 ## whether they attack - T, restart - R) and the end-of-round messages.
 
+const HudDraw := preload("res://ui/hud_draw.gd")
+const SpellWheel := preload("res://ui/spell_wheel.gd")
+
 const MARGIN := 24.0
-const PANEL_SIZE := Vector2(250, 76)
+const PANEL_SIZE := Vector2(290, 80)
 const HP_WIDTH := 340.0
 
 var _caster: SpellCaster
-var _panels := {}   # side -> {name: Label, socket: Socket}
+var _panels := {}   # side -> {name: Label, socket: Socket, prev: Socket}
+var _crosshair: Control
+var _wheel: Control
 var _burn: ColorRect
 var _burn_mat: ShaderMaterial
 var _status: Label
@@ -78,11 +87,12 @@ class HealthBar extends Control:
 			draw_style_box(sb, Rect2(r.position, Vector2(maxf(size.x * fill, size.y), size.y)))
 
 
-## Round socket that holds a spell orb.
+## Round socket that holds a spell orb. alpha < 1 = dimmed (the swap-back orb).
 class Socket extends Control:
 	var color := Color.WHITE
 	var filled := false
 	var casting := false
+	var alpha := 1.0
 	var _t := 0.0
 
 	func _process(delta: float) -> void:
@@ -93,26 +103,61 @@ class Socket extends Control:
 	func _draw() -> void:
 		var c := size * 0.5
 		var r := minf(size.x, size.y) * 0.5 - 2.0
-		draw_circle(c, r + 2.0, Color(0, 0, 0, 0.45), true, -1.0, true)
-		draw_circle(c, r - 1.0, Color(0.03, 0.03, 0.04, 0.95), true, -1.0, true)
+		HudDraw.draw_socket(self, c, r, alpha)
 		if filled:
-			# Orb: soft radial glow in the spell's colour, hot centre.
-			var steps := 14
-			for i in steps:
-				var k := float(i) / float(steps - 1)
-				var col := color.darkened(0.55).lerp(color.lightened(0.15), k)
-				col = col.lerp(Color(1, 0.97, 0.85), maxf(k - 0.7, 0.0) / 0.3 * 0.8)
-				draw_circle(c, (r - 6.0) * (1.0 - k * 0.85), col, true, -1.0, true)
-			draw_circle(c + Vector2(-r * 0.22, -r * 0.25), r * 0.12, Color(1, 1, 1, 0.35), true, -1.0, true)
-		var ring := Color(1, 1, 1, 0.22)
+			HudDraw.draw_orb(self, c, r - maxf(3.0, r * 0.2), color, alpha)
+		var ring := Color(1, 1, 1, 0.22 * alpha)
 		var width := 2.0
 		if filled and casting:
 			var pulse := 0.65 + 0.35 * sin(_t * 9.0)
 			ring = color.lightened(0.25) * Color(1, 1, 1, pulse)
 			width = 3.0
 		elif filled:
-			ring = color * Color(1, 1, 1, 0.55)
+			ring = color * Color(1, 1, 1, 0.55 * alpha)
 		draw_arc(c, r - 1.0, 0.0, TAU, 48, ring, width, true)
+
+
+## The armed spell (number key) under the crosshair: its orb with a ring that
+## runs down until it expires, and which click puts it in which hand.
+class ArmedPrompt extends Control:
+	var caster: SpellCaster
+	var _fade := 0.0
+	var _index := -1
+	var _left_key := HudDraw.key_name(&"cast_left")
+	var _right_key := HudDraw.key_name(&"cast_right")
+
+	func _process(delta: float) -> void:
+		var real_dt := delta / maxf(Engine.time_scale, 0.001)
+		if caster.armed >= 0:
+			_index = caster.armed
+			_fade = minf(_fade + real_dt / 0.06, 1.0)
+		else:
+			_fade = maxf(_fade - real_dt / 0.12, 0.0)
+		visible = _fade > 0.0 and _index >= 0 and _index < caster.spells.size()
+		if visible:
+			queue_redraw()
+
+	func _draw() -> void:
+		var sp: Spell = caster.spells[_index]
+		var a := _fade
+		var c := Vector2(0, 84)
+		var r := 18.0
+		var bright := Color(1, 1, 1, 0.9 * a)
+		var back := StyleBoxFlat.new()
+		back.bg_color = Color(0.05, 0.05, 0.07, 0.6 * a)
+		back.set_corner_radius_all(14)
+		draw_style_box(back, Rect2(c + Vector2(-104, -34), Vector2(208, 104)))
+		HudDraw.draw_socket(self, c, r + 5.0, a)
+		HudDraw.draw_orb(self, c, r, sp.icon_color, a)
+		var left := caster.armed_time_left() / maxf(caster.arm_timeout, 0.01)
+		if left > 0.0:
+			draw_arc(c, r + 4.0, -PI * 0.5, -PI * 0.5 + TAU * left, 48, Color(sp.icon_color.lightened(0.3), 0.95 * a), 2.5, true)
+		HudDraw.draw_text(self, c + Vector2(-r - 16.0, 5.0), _left_key, 13, bright, 1.0)
+		HudDraw.draw_arrow(self, c + Vector2(-r - 62.0, 0.0), Vector2.LEFT, 8.0, bright)
+		HudDraw.draw_text(self, c + Vector2(r + 16.0, 5.0), _right_key, 13, bright, 0.0)
+		HudDraw.draw_arrow(self, c + Vector2(r + 62.0, 0.0), Vector2.RIGHT, 8.0, bright)
+		HudDraw.draw_text(self, c + Vector2(0, r + 25.0), sp.display_name, 15, Color(1, 1, 1, a))
+		HudDraw.draw_text(self, c + Vector2(0, r + 41.0), "cast to put it in that hand", 11, Color(1, 1, 1, 0.45 * a))
 
 
 func _ready() -> void:
@@ -133,6 +178,16 @@ func _ready() -> void:
 		return
 	_panels[-1.0] = _build_panel(root, -1.0)
 	_panels[1.0] = _build_panel(root, 1.0)
+	var prompt := ArmedPrompt.new()
+	prompt.caster = _caster
+	prompt.set_anchors_preset(Control.PRESET_CENTER)
+	prompt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	prompt.visible = false
+	root.add_child(prompt)
+	_wheel = SpellWheel.new()
+	_wheel.caster = _caster
+	_wheel.visible = false
+	root.add_child(_wheel)
 	_caster.spell_selected.connect(func(_side: float, _index: int) -> void: _refresh())
 	_refresh()
 
@@ -145,6 +200,7 @@ func _process(delta: float) -> void:
 	_update_round()
 	if _caster == null:
 		return
+	_crosshair.visible = not _wheel.visible
 	for side: float in _panels:
 		var sock: Socket = _panels[side]["socket"]
 		var casting := _caster.is_casting(side)
@@ -272,6 +328,7 @@ func _build_crosshair(root: Control) -> void:
 	c.set_anchors_preset(Control.PRESET_CENTER)
 	c.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	root.add_child(c)
+	_crosshair = c
 	for spec in [[Vector2(6, 6), Color(0, 0, 0, 0.5)], [Vector2(3, 3), Color(1, 1, 1, 0.9)]]:
 		var r := ColorRect.new()
 		r.size = spec[0]
@@ -322,19 +379,36 @@ func _build_panel(root: Control, side: float) -> Dictionary:
 	text.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(text)
 
+	var key := HudDraw.key_name(&"switch_spell_right" if right else &"switch_spell_left")
 	var hand := _label("RIGHT HAND  ·  SECONDARY" if right else "LEFT HAND  ·  PRIMARY", 11, Color(1, 1, 1, 0.5))
 	text.add_child(hand)
 	var spell_name := _label("", 20, Color(1, 1, 1, 0.95))
 	text.add_child(spell_name)
-	var hint := _label("E to switch" if right else "Q to switch", 11, Color(1, 1, 1, 0.38))
+	var hint := _label("Hold %s: spell wheel" % key, 11, Color(1, 1, 1, 0.38))
 	text.add_child(hint)
+
+	# The spell a tap of the hand key swaps back to.
+	var prev_box := VBoxContainer.new()
+	prev_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	prev_box.add_theme_constant_override("separation", 1)
+	prev_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(prev_box)
+	var prev := Socket.new()
+	prev.alpha = 0.7
+	prev.custom_minimum_size = Vector2(30, 30)
+	prev.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	prev.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	prev_box.add_child(prev)
+	var tap := _label("tap %s" % key, 11, Color(1, 1, 1, 0.45))
+	tap.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	prev_box.add_child(tap)
 
 	var sock := Socket.new()
 	sock.custom_minimum_size = Vector2(60, 60)
 	sock.size_flags_vertical = Control.SIZE_SHRINK_CENTER
 	sock.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	row.add_child(sock)
-	return {"name": spell_name, "socket": sock}
+	return {"name": spell_name, "socket": sock, "prev": prev, "prev_box": prev_box}
 
 
 func _label(t: String, font_size: int, color: Color) -> Label:
@@ -358,3 +432,9 @@ func _refresh() -> void:
 		name_l.text = spell.display_name if spell else "Empty"
 		name_l.add_theme_color_override("font_color", Color(1, 1, 1, 0.95) if spell else Color(1, 1, 1, 0.4))
 		sock.queue_redraw()
+		var prev_i := _caster.get_previous_index(side)
+		var prev: Socket = _panels[side]["prev"]
+		(_panels[side]["prev_box"] as Control).modulate.a = 1.0 if prev_i >= 0 else 0.0
+		prev.filled = prev_i >= 0
+		prev.color = _caster.spells[prev_i].icon_color if prev_i >= 0 else Color.WHITE
+		prev.queue_redraw()

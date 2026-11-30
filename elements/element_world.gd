@@ -17,6 +17,14 @@ extends Node
 ## firefighters' water curtains do), so heat whose straight path crosses one
 ## does not get through.
 ##
+## AIR. Wind spells register air jets every tick (add_air_jet(), built by
+## Wind.jet()). At the start of the next tick every body inside a jet is
+## pushed by the drag of the air (Wind.force: the sum of the jets at its
+## centre, on its frontal area from its collision shapes): RigidBodies get a
+## force, other bodies get apply_wind(force) if they have it (Enemy: it
+## stands its ground until the force beats its grip). air_velocity_at()
+## tells anything else how the air moves.
+##
 ## Heat receivers are nodes in group "heat_receiver" with
 ##   absorb_heat(energy_j: float, from_pos: Vector3)
 ##   heat_area() -> float            (m^2 that soaks up heat)
@@ -55,6 +63,11 @@ var _next_sh_u := PackedVector3Array()
 var _next_sh_e := PackedVector2Array()
 var _next_sh_round: Array[bool] = []
 var _next_sh_node: Array[Node] = []
+# Air jets (Wind.jet dictionaries): readable this tick / being registered.
+var _jets: Array[Dictionary] = []
+var _next_jets: Array[Dictionary] = []
+## Bodies wind can push: player, enemies, props, spells (projectiles).
+const WIND_MASK := 2 | 4 | 8 | 16
 
 
 func _ready() -> void:
@@ -63,6 +76,12 @@ func _ready() -> void:
 
 
 func _physics_process(_delta: float) -> void:
+	_swap()
+	if not _jets.is_empty():
+		_blow()
+
+
+func _swap() -> void:
 	_pos = _next_pos
 	_rad = _next_rad
 	_pow = _next_pow
@@ -83,12 +102,14 @@ func _physics_process(_delta: float) -> void:
 	_next_sh_e = PackedVector2Array()
 	_next_sh_round = []
 	_next_sh_node = []
+	_jets = _next_jets
+	_next_jets = []
 
 
 ## Forgets every heat source and shield (the level is being reloaded).
 func reset() -> void:
 	for i in 2:
-		_physics_process(0.0)
+		_swap()
 
 
 ## Registers heat for this physics tick (call every tick while hot).
@@ -226,3 +247,74 @@ func cool_sphere(pos: Vector3, radius: float, kelvin: float) -> void:
 
 func heat_source_count() -> int:
 	return _pos.size()
+
+
+# --- Air -----------------------------------------------------------------------
+
+## Registers a jet of air (Wind.jet()) for this physics tick.
+func add_air_jet(jet: Dictionary) -> void:
+	if jet.speed > 0.05 and jet.front > 0.1:
+		_next_jets.append(jet)
+
+
+## How the air moves at `pos` (m/s): the sum of every jet, except those of
+## the caster with heat tag `ignore_tag`.
+func air_velocity_at(pos: Vector3, ignore_tag := 0) -> Vector3:
+	var u := Vector3.ZERO
+	for j in _jets:
+		if ignore_tag == 0 or j.tag != ignore_tag:
+			u += Wind.jet_velocity(j, pos)
+	return u
+
+
+## Pushes every body inside last tick's jets with the drag of the air.
+func _blow() -> void:
+	var world := get_tree().root.find_world_3d()
+	if world == null:
+		return
+	var space := world.direct_space_state
+	var bodies := {}      # instance id -> [body, jets that may reach it]
+	var shape := CapsuleShape3D.new()
+	var q := PhysicsShapeQueryParameters3D.new()
+	q.collision_mask = WIND_MASK
+	q.shape = shape
+	for j in _jets:
+		var length := minf(j.front, j.reach)
+		var r := Wind.jet_radius(j)
+		shape.radius = r
+		shape.height = length + 2.0 * r
+		var dir: Vector3 = j.dir
+		q.transform = Transform3D(Basis(Quaternion(Vector3.UP, dir)), (j.origin as Vector3) + dir * length * 0.5)
+		q.exclude = j.exclude
+		for hit in space.intersect_shape(q, 48):
+			var body := hit.collider as CollisionObject3D
+			if body == null:
+				continue
+			var id := body.get_instance_id()
+			if not bodies.has(id):
+				bodies[id] = [body, []]
+			(bodies[id][1] as Array).append(j)
+	for entry: Array in bodies.values():
+		var body: CollisionObject3D = entry[0]
+		if not is_instance_valid(body):
+			continue
+		var rb := body as RigidBody3D
+		if rb and rb.freeze:
+			continue
+		var cb := body as CharacterBody3D
+		if rb == null and not body.has_method(&"apply_wind"):
+			continue
+		var c := Wind.center_of(body)
+		var u := Vector3.ZERO
+		for j: Dictionary in entry[1]:
+			u += Wind.jet_velocity(j, c)
+		if u.length_squared() < 0.25:
+			continue
+		var v := rb.linear_velocity if rb else (cb.velocity if cb else Vector3.ZERO)
+		var f := Wind.force(u, v, Wind.cd_area_of(body, u.normalized()))
+		if rb:
+			if rb.sleeping and f.length() > rb.mass * 0.5:
+				rb.sleeping = false
+			rb.apply_central_force(f)
+		else:
+			body.apply_wind(f)

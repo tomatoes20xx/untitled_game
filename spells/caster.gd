@@ -27,6 +27,20 @@ func body_position() -> Vector3:
 	return view_transform().origin - Vector3(0, 1.6, 0)
 
 
+## Where to aim to hit this caster (its chest).
+func target_point() -> Vector3:
+	return body_position() + Vector3(0, 1.25, 0)
+
+
+## How fast the caster is moving (for leading a throw at it).
+func body_velocity() -> Vector3:
+	return Vector3.ZERO
+
+
+func is_alive() -> bool:
+	return true
+
+
 ## A point on the casting hand (side 1 right / -1 left):
 ## &"palm" (-Z out of the palm) or &"pinch" (fingertips).
 func hand_point(_side: float, _kind: StringName) -> Transform3D:
@@ -41,6 +55,11 @@ func hand_blend(_side: float) -> float:
 ## 0..1: the flick's wind-up (peaks just before each snap).
 func flick_wind(_side: float) -> float:
 	return 0.0
+
+
+## The casting hand shoves forward (throwing something off the palm).
+func hand_throw(_side: float) -> void:
+	pass
 
 
 ## Bodies this caster's spells must never hit (itself, its own shields).
